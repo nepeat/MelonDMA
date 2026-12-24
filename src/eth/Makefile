@@ -20,7 +20,7 @@ B    := build
 MELON := ../dext/Sources
 ID   := com.melondma.ethernet.dext
 
-INCS := -I Sources -I $(MELON)/core -I $(MELON)/hw -I $(MELON)/userclient -I $(B)/gen -I $(B)/gen/MlxEth
+INCS := -I Sources/melon -I Sources -I $(MELON)/core -I $(MELON)/hw -I $(MELON)/userclient -I $(B)/gen -I $(B)/gen/MlxEth
 CXXFLAGS := -std=c++17 -arch arm64e -isysroot $(DKSDK) $(INCS) -O2 -g -Wall -Wextra -Werror \
     -Wno-unused-parameter -Wno-inconsistent-missing-override -Wno-missing-field-initializers \
     -Wno-unused-function -Wno-sign-compare -Wno-deprecated-declarations \
@@ -30,10 +30,11 @@ IIGFLAGS := -x c++ -isysroot $(DKSDK) -D__IIG=1 -Wno-inconsistent-missing-overri
 CLASSES := MlxEthDriver MlxEthUserClient
 GEN_H   := $(CLASSES:%=$(B)/gen/%.h)
 SRCS    := $(CLASSES:%=Sources/%.cpp)
-HDRS    := $(wildcard Sources/*.h Sources/*.hpp $(MELON)/*/*.h $(MELON)/*/*.hpp)
-OBJS    := $(SRCS:Sources/%.cpp=$(B)/%.o) $(CLASSES:%=$(B)/gen/%.iig.o)
+CORE    := MlxCmd MlxFwPages
+HDRS    := $(wildcard Sources/*.h Sources/*.hpp Sources/melon/*.h $(MELON)/*/*.h $(MELON)/*/*.hpp)
+OBJS    := $(SRCS:Sources/%.cpp=$(B)/%.o) $(B)/MlxEthHca.o $(CORE:%=$(B)/melon/%.o) $(CLASSES:%=$(B)/gen/%.iig.o)
 
-.PHONY: all check dext app tool clean
+.PHONY: all check check-layout dext app tool clean
 .SECONDARY:
 
 all: check dext
@@ -49,6 +50,11 @@ $(B)/gen/%.h: Sources/%.iig | $(B)/gen/MlxEth
 $(B)/%.o: Sources/%.cpp $(GEN_H) $(HDRS)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+# MelonDMA's own sources, compiled with its warning set.
+$(B)/melon/%.o: $(MELON)/core/%.cpp $(HDRS) | $(B)/gen/MlxEth
+	mkdir -p $(B)/melon
+	$(CXX) $(CXXFLAGS) -Wno-error -c $< -o $@
+
 $(B)/gen/%.iig.o: $(B)/gen/%.h
 	$(CXX) $(CXXFLAGS) -c $(B)/gen/$*.iig.cpp -o $@
 
@@ -60,6 +66,19 @@ check: $(OBJS)
 $(B)/MlxEth: $(OBJS)
 	$(CXX) $(CXXFLAGS) -F $(DKSDK)/System/DriverKit/System/Library/Frameworks $(OBJS) \
 	    -framework DriverKit -framework PCIDriverKit -o $@
+
+# Field offsets against a pinned Linux release. The headers are fetched, not kept.
+LINUX_TAG := v6.12
+LINUX_IFC := $(B)/linux/mlx5_ifc.h $(B)/linux/mlx5_ifc_fpga.h
+$(LINUX_IFC):
+	mkdir -p $(@D)
+	curl -fsSL -o $@ https://raw.githubusercontent.com/torvalds/linux/$(LINUX_TAG)/include/linux/mlx5/$(@F)
+
+check-layout: $(LINUX_IFC)
+	$(CC) -isysroot $(MACSDK) -arch arm64 -std=gnu11 -Wall -Werror \
+	    -Wno-gnu-variable-sized-type-not-at-end -fsyntax-only \
+	    -I $(B)/linux -I Sources tests/check_layout.c
+	@echo "layout matches Linux $(LINUX_TAG)"
 
 dext: $(B)/MlxEth
 	rm -rf $(B)/MlxEth.dext && mkdir -p $(B)/MlxEth.dext/Contents/MacOS

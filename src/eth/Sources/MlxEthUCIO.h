@@ -14,6 +14,10 @@
 enum {
     kMlxEthProbe = 0,   /* read-only: PCI config and initialization segment */
     kMlxEthDetach,      /* terminate this driver instance */
+    kMlxEthUp,          /* command queue and HCA bring-up */
+    kMlxEthDown,        /* HCA teardown */
+    kMlxEthGetHca,      /* bring-up result and identity */
+    kMlxEthGetCap,      /* one window of a capability page, while up */
     kMlxEthMethodCount
 };
 
@@ -26,6 +30,51 @@ struct mlxeth_req {
 struct mlxeth_status {
     uint32_t status;    /* IOReturn */
     uint32_t reserved;
+};
+
+enum { MLXETH_HCA_DOWN = 0, MLXETH_HCA_UP, MLXETH_HCA_QUARANTINED };
+
+enum {
+    MLXETH_STAGE_NONE = 0,
+    MLXETH_STAGE_DEVICE,
+    MLXETH_STAGE_CMDQ,
+    MLXETH_STAGE_ENABLE,
+    MLXETH_STAGE_ISSI,
+    MLXETH_STAGE_BOOT_PAGES,
+    MLXETH_STAGE_SET_CAPS,
+    MLXETH_STAGE_INIT_PAGES,
+    MLXETH_STAGE_INIT,
+    MLXETH_STAGE_IDENTITY,
+    MLXETH_STAGE_DONE
+};
+
+struct mlxeth_hca {
+    uint32_t state, stage;
+    uint32_t failed_stage, failed_status, failed_opcode, failed_syndrome;
+    uint32_t failed_fw_status, failed_delivery;
+    uint32_t issi, issi_supported;
+    uint32_t boot_pages, init_pages, fw_owned_pages;
+    uint32_t pages_requested, pages_returned;   /* last teardown */
+    uint32_t commands, slowest_opcode, slowest_us;
+    uint32_t quarantine_reason, sw_owner_id;
+    char     board_id[16];                      /* PSID, not terminated */
+    uint8_t  mac[6];
+    uint16_t vport_mtu;
+    uint8_t  min_inline_mode, vport_admin_state, vport_state, reserved;
+};
+
+#define MLXETH_CAP_WINDOW 1024u
+
+struct mlxeth_cap_req {
+    struct mlxeth_req h;
+    uint16_t type;      /* MlxP1CapType and later mlx5 capability types */
+    uint16_t mode;      /* 0 maximum, 1 current */
+    uint32_t offset;    /* bytes, a multiple of the window */
+};
+
+struct mlxeth_cap {
+    uint32_t status, fw_syndrome;
+    uint8_t  data[MLXETH_CAP_WINDOW];
 };
 
 struct mlxeth_probe {

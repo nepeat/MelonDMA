@@ -1,6 +1,7 @@
 /*
  * MlxEthDriver.iig: one instance per BlueField-2 ConnectX-6 Dx host function
- * (15b3:a2d6). Owns the PCI device. Start only reads the device.
+ * (15b3:a2d6). Owns the PCI device. Start only reads the device;
+ * bring-up waits for a client's request.
  */
 #ifndef MLXETH_DRIVER_IIG
 #define MLXETH_DRIVER_IIG
@@ -10,6 +11,9 @@
 
 class MlxEthUserClient;
 struct mlxeth_probe;
+struct mlxeth_hca;
+struct mlxeth_cap;
+struct mlxeth_cap_req;
 
 class MlxEthDriver : public IOService
 {
@@ -24,6 +28,10 @@ public:
     uint64_t      Generation() LOCALONLY;
     kern_return_t Probe(struct mlxeth_probe * out) LOCALONLY;
     kern_return_t Detach() LOCALONLY;
+    kern_return_t HcaUp() LOCALONLY;
+    kern_return_t HcaDown() LOCALONLY;
+    void          GetHca(struct mlxeth_hca * out) LOCALONLY;
+    void          GetCap(const struct mlxeth_cap_req * req, struct mlxeth_cap * out) LOCALONLY;
     void          ClientGone(MlxEthUserClient * client) LOCALONLY;
 };
 

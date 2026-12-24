@@ -72,6 +72,10 @@ MlxEthUserClient::ExternalMethod(uint64_t selector, IOUserClientMethodArguments 
     static const struct { uint32_t in, out; } sizes[kMlxEthMethodCount] = {
         { 0, sizeof(struct mlxeth_probe) },
         { sizeof(struct mlxeth_req), sizeof(struct mlxeth_status) },
+        { sizeof(struct mlxeth_req), sizeof(struct mlxeth_status) },
+        { sizeof(struct mlxeth_req), sizeof(struct mlxeth_status) },
+        { sizeof(struct mlxeth_req), sizeof(struct mlxeth_hca) },
+        { sizeof(struct mlxeth_cap_req), sizeof(struct mlxeth_cap) },
     };
     if (!a || selector >= kMlxEthMethodCount) return kIOReturnUnsupported;
     const size_t inLength = a->structureInput ? a->structureInput->getLength() : 0;
@@ -96,6 +100,18 @@ MlxEthUserClient::ExternalMethod(uint64_t selector, IOUserClientMethodArguments 
         break;
     case kMlxEthDetach:
         ((struct mlxeth_status *)out)->status = (uint32_t)driver->Detach();
+        break;
+    case kMlxEthUp:
+        ((struct mlxeth_status *)out)->status = (uint32_t)driver->HcaUp();
+        break;
+    case kMlxEthDown:
+        ((struct mlxeth_status *)out)->status = (uint32_t)driver->HcaDown();
+        break;
+    case kMlxEthGetHca:
+        driver->GetHca((struct mlxeth_hca *)out);
+        break;
+    case kMlxEthGetCap:
+        driver->GetCap((const struct mlxeth_cap_req *)req, (struct mlxeth_cap *)out);
         break;
     }
     IOLockUnlock(ivars->lock);

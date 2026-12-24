@@ -13,7 +13,9 @@
 
 #include "MlxDriverKitCompat.h"
 #include "MlxRegs.hpp"
+#include "MlxEthHca.hpp"
 #include "MlxEthUCIO.h"
+#include "MlxP1Encoding.hpp"
 
 #define ETH_LOG(fmt, ...) IOLog("MlxEth: " fmt "\n", ##__VA_ARGS__)
 
@@ -34,7 +36,9 @@ struct MlxEthDriver_IVars {
     uint16_t          commandAtStart;
     uint8_t           pcieCap, msixCap;
     uint64_t          generation;
-    IOLock           *lock;
+    IOLock           *lock;       /* device access and the client list */
+    IOLock           *hcaLock;    /* bring-up, teardown and firmware commands */
+    MlxEthHca        *hca;
     bool              stopping;
     MlxEthUserClient *clients[kMaxClients];
 };
@@ -49,13 +53,17 @@ MlxEthDriver::init()
     ivars = IONewZero(MlxEthDriver_IVars, 1);
     if (!ivars) return false;
     ivars->lock = IOLockAlloc();
-    return ivars->lock != NULL;
+    ivars->hcaLock = IOLockAlloc();
+    ivars->hca = new MlxEthHca();
+    return ivars->lock && ivars->hcaLock && ivars->hca;
 }
 
 void
 MlxEthDriver::free()
 {
     if (ivars) {
+        delete ivars->hca;
+        if (ivars->hcaLock) IOLockFree(ivars->hcaLock);
         if (ivars->lock) IOLockFree(ivars->lock);
         IODelete(ivars, MlxEthDriver_IVars, 1);
     }
@@ -112,6 +120,7 @@ IMPL(MlxEthDriver, Start)
     ivars->msixCap = findCapability(pci, 0x11);
     ivars->generation = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     ivars->pci = pci;
+    ivars->hca->Attach(pci, ivars->barIndex);
 
     struct mlxeth_probe p;
     kr = Probe(&p);
@@ -132,6 +141,12 @@ IMPL(MlxEthDriver, Stop)
     IOLockUnlock(ivars->lock);
     for (unsigned i = 0; i < kMaxClients; i++)
         if (clients[i]) { clients[i]->Detach(); clients[i]->release(); }
+
+    /* Close turns off memory decode and bus mastering, so firmware has to give
+     * its pages back first. */
+    IOLockLock(ivars->hcaLock);
+    (void)ivars->hca->Down();
+    IOLockUnlock(ivars->hcaLock);
 
     IOLockLock(ivars->lock);
     IOPCIDevice *pci = ivars->pci;
@@ -186,6 +201,51 @@ MlxEthDriver::Detach()
 {
     ETH_LOG("detach requested");
     return Terminate(0);
+}
+
+kern_return_t
+MlxEthDriver::HcaUp()
+{
+    IOLockLock(ivars->hcaLock);
+    kern_return_t kr = ivars->stopping ? kIOReturnNotAttached : ivars->hca->Up();
+    IOLockUnlock(ivars->hcaLock);
+    return kr;
+}
+
+kern_return_t
+MlxEthDriver::HcaDown()
+{
+    IOLockLock(ivars->hcaLock);
+    kern_return_t kr = ivars->hca->Down();
+    IOLockUnlock(ivars->hcaLock);
+    return kr;
+}
+
+void
+MlxEthDriver::GetHca(struct mlxeth_hca *out)
+{
+    IOLockLock(ivars->hcaLock);
+    ivars->hca->GetInfo(out);
+    IOLockUnlock(ivars->hcaLock);
+}
+
+void
+MlxEthDriver::GetCap(const struct mlxeth_cap_req *req, struct mlxeth_cap *out)
+{
+    if (req->type > 0x7f || req->mode > 1 || req->offset % MLXETH_CAP_WINDOW ||
+        req->offset >= MLX_P1_HCA_CAP_BYTES) {
+        out->status = (uint32_t)kIOReturnBadArgument;
+        return;
+    }
+    uint8_t *cap = (uint8_t *)IOMallocZero(MLX_P1_HCA_CAP_BYTES);
+    if (!cap) { out->status = (uint32_t)kIOReturnNoMemory; return; }
+    IOLockLock(ivars->hcaLock);
+    kern_return_t kr = ivars->hca->IsUp() ? ivars->hca->QueryCap(req->type, req->mode, cap)
+                                          : kIOReturnNotReady;
+    IOLockUnlock(ivars->hcaLock);
+    out->status = (uint32_t)kr;
+    memcpy(out->data, cap + req->offset, MLXETH_CAP_WINDOW);
+    IOFree(cap, MLX_P1_HCA_CAP_BYTES);
 }
 
 static uint64_t
