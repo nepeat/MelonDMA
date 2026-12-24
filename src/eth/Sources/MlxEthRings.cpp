@@ -396,7 +396,7 @@ tcpHeaderBytes(const uint8_t *frame, uint32_t length)
 bool
 MlxEthRings::TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums, uint32_t mss)
 {
-    if (!TxSpace() || !length) return false;
+    if (!length) return false;
     uint32_t header = 0;
     if (mss) {
         header = tcpHeaderBytes(frame, length);
@@ -410,25 +410,29 @@ MlxEthRings::TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums, u
      * an inline header), the rest of the header, data. */
     const uint32_t dataSegment = 32 + (header ? (header - 2 + 15) & ~15u : 0);
     const uint32_t strides = (dataSegment + 16 + kStrideBytes - 1) / kStrideBytes;
-    while ((fTxProducer & ((1u << kLogTx) - 1)) + strides > 1u << kLogTx) {
-        const uint32_t pad = fTxProducer & ((1u << kLogTx) - 1);
-        uint8_t *wqe = fSqRing.cpu + (pad << kSendStrideLog);
+    const uint32_t payload = length - header;
+    const uint32_t wire = !mss && payload < kMinFrameBytes ? (uint32_t)kMinFrameBytes : payload;
+
+    /* A send that would run past the end of either ring starts over at its beginning. */
+    const uint32_t toEnd = (1u << kLogTx) - (fTxProducer & ((1u << kLogTx) - 1));
+    const uint32_t pad = toEnd < strides ? toEnd : 0;
+    uint32_t offset = fTxBufferHead & ((1u << kLogTxBuffer) - 1);
+    const uint32_t skip = offset + wire > 1u << kLogTxBuffer ? (1u << kLogTxBuffer) - offset : 0;
+    const uint32_t bytes = (wire + 63) & ~63u;
+    if (fTxProducer - fTxConsumer + pad + strides > 1u << kLogTx ||
+        fTxBufferHead - fTxBufferTail + skip + bytes > 1u << kLogTxBuffer) return false;
+    for (uint32_t i = 0; i < pad; i++) {
+        uint8_t *wqe = fSqRing.cpu + ((fTxProducer & ((1u << kLogTx) - 1)) << kSendStrideLog);
         memset(wqe, 0, 16);
         put32(wqe, (fTxProducer & 0xffff) << 8 | kOpcodeNop);
         put32(wqe + 4, fSq << 8 | 1);
         fTxProducer++;
     }
 
-    uint32_t payload = length - header;
-    const uint32_t wire = !mss && payload < kMinFrameBytes ? (uint32_t)kMinFrameBytes : payload;
-    uint32_t offset = fTxBufferHead & ((1u << kLogTxBuffer) - 1);
-    if (offset + wire > 1u << kLogTxBuffer) {
-        fTxBufferHead += (1u << kLogTxBuffer) - offset;
-        offset = 0;
-    }
+    if (skip) offset = 0;
     memcpy(fTxBuffers.cpu + offset, frame + header, payload);
     if (wire > payload) memset(fTxBuffers.cpu + offset + payload, 0, wire - payload);
-    fTxBufferHead += (wire + 63) & ~63u;
+    fTxBufferHead += skip + bytes;
 
     const uint32_t slot = fTxProducer & ((1u << kLogTx) - 1);
     uint8_t *wqe = fSqRing.cpu + (slot << kSendStrideLog);
