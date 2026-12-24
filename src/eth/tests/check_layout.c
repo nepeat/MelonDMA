@@ -22,6 +22,7 @@ WIDTH(CAP_CACHE_LINE_128, cmd_hca_cap, cache_line_128byte);
 WIDTH(CAP_UAR_4K, cmd_hca_cap, uar_4k);
 WIDTH(CAP_LOG_UAR_PAGE_SZ, cmd_hca_cap, log_uar_page_sz);
 WIDTH(CAP_SW_OWNER_ID, cmd_hca_cap, sw_owner_id);
+WIDTH(ETH_CAP_CHECKSUM, per_protocol_networking_offload_caps, csum_cap);
 WIDTH(INIT_HCA_SW_OWNER_ID, init_hca_in, sw_owner_id);
 WIDTH(VPORT_MIN_INLINE, nic_vport_context, min_wqe_inline_mode);
 WIDTH(VPORT_MTU, nic_vport_context, mtu);

@@ -157,7 +157,7 @@ static int print_caps(io_connect_t c, uint64_t generation, bool raw)
 static int print_net(io_connect_t c, uint64_t generation)
 {
     struct mlxeth_req r = { MLXETH_ABI, 0, generation };
-    struct mlxeth_net s;
+    struct mlxeth_net s = {0};
     size_t n = sizeof(s);
     kern_return_t kr = IOConnectCallStructMethod(c, kMlxEthGetNet, &r, sizeof(r), &s, &n);
     if (kr) { fprintf(stderr, "  net query failed: 0x%x\n", kr); return 1; }
@@ -170,6 +170,7 @@ static int print_net(io_connect_t c, uint64_t generation)
            k->tx_packets, k->tx_bytes, k->tx_errors, k->tx_dropped, k->tx_full);
     printf("  received %llu packets %llu bytes, %llu errors, %llu without a buffer\n",
            k->rx_packets, k->rx_bytes, k->rx_errors, k->rx_no_buffer);
+    printf("  checksums done by the card: %llu sent, %llu received\n", k->tx_checksum, k->rx_checksum);
     printf("  card counted in  %llu unicast %llu multicast %llu broadcast %llu errors\n",
            k->vport_rx_unicast, k->vport_rx_multicast, k->vport_rx_broadcast, k->vport_rx_errors);
     printf("  card counted out %llu unicast %llu multicast %llu broadcast %llu errors\n",

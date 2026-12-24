@@ -18,8 +18,14 @@
 
 #define ETH_LOG(fmt, ...) IOLog("MlxEth: " fmt "\n", ##__VA_ARGS__)
 
+/* IFNET_CSUM_TCPIPV6 and IFNET_CSUM_UDPIPV6, which NetworkingDriverKit has no names for. */
+enum { kAssistChecksumTcp6 = 0x20, kAssistChecksumUdp6 = 0x40 };
+
 enum { kPoolPackets = 4096, kQueueDepth = 1024, kBatch = 64, kMtu = 1500, kReceiveBudget = 256,
        kMedia = kIOUserNetworkMediaEthernetAuto | kIOUserNetworkMediaOptionFullDuplex };
+
+static const uint32_t kTransportChecksums = kIOUserNetworkPacketTxCsumTCPIPV4 | kIOUserNetworkPacketTxCsumUDPIPV4 |
+                                            kIOUserNetworkPacketTxCsumTCPIPV6 | kIOUserNetworkPacketTxCsumUDPIPV6;
 
 class MlxEthDriver;
 
@@ -40,6 +46,7 @@ struct MlxEthInterface_IVars {
     uint32_t                        interruptIndex;
     uint8_t                         link;
     bool                            enabled;
+    bool                            checksum;
     bool                            loggedTx, loggedRx;
 };
 
@@ -91,6 +98,7 @@ IMPL(MlxEthInterface, Start)
         kr = kIOReturnNotReady;
         goto fail;
     }
+    ivars->checksum = rings->ChecksumOffload();
 
 #define STEP(name, call) do { step = name; kr = (call); if (kr != kIOReturnSuccess) goto fail; } while (0)
     STEP("queue", IODispatchQueue::Create("EthData", 0, 0, &ivars->data));
@@ -187,12 +195,15 @@ MlxEthInterface::DrainTx()
             const uint64_t address = packets[i]->getDataVirtualAddress();
             const uint32_t offset = (uint32_t)packets[i]->getDataOff();
             const uint32_t length = packets[i]->getDataLength();
-            if (!ivars->loggedTx) {
+            const uint32_t flags = ivars->checksum ? packets[i]->getTxCsumFlags() : 0;
+            const uint32_t checksums = flags & kTransportChecksums ? MlxEthRings::kChecksumTransport :
+                                       flags & kIOUserNetworkPacketTxCsumIPHdr ? MlxEthRings::kChecksumIp : 0;
+            if (!ivars->loggedTx && flags) {
                 ivars->loggedTx = true;
-                ETH_LOG("first send: address 0x%llx offset %u length %u", address, offset, length);
+                ETH_LOG("first offloaded send: flags 0x%x length %u", flags, length);
             }
             const bool sent = address && offset + length <= MlxEthRings::kBufferBytes &&
-                              rings->TxPost((const uint8_t *)(uintptr_t)address + offset, length);
+                              rings->TxPost((const uint8_t *)(uintptr_t)address + offset, length, checksums);
             if (!sent) rings->counters.tx_dropped++;
             packets[i]->setCompletionStatus(sent ? kIOReturnSuccess : kIOReturnIOError);
         }
@@ -214,7 +225,7 @@ flushReceived(MlxEthInterface_IVars *ivars)
 }
 
 static void
-received(void *context, const uint8_t *frame, uint32_t length)
+received(void *context, const uint8_t *frame, uint32_t length, bool checksumValid)
 {
     MlxEthInterface_IVars *ivars = (MlxEthInterface_IVars *)context;
     if (!__atomic_load_n(&ivars->enabled, __ATOMIC_ACQUIRE)) return;
@@ -227,6 +238,9 @@ received(void *context, const uint8_t *frame, uint32_t length)
     if (address) memcpy((void *)(uintptr_t)address, frame, length);
     (void)packet->setDataOffAndLen(0, address ? length : 0);
     (void)packet->setLinkHeaderLength(sizeof(struct ether_header));
+    if (checksumValid && ivars->checksum)
+        (void)packet->setRxChecksumInfo(kIOUserNetworkPacketRxCsumIPChecked | kIOUserNetworkPacketRxCsumIPValid |
+                                        kIOUserNetworkPacketRxCsumDataValid | kIOUserNetworkPacketRxCsumPseudoHdr, 0xffff);
     ivars->rxBatch[ivars->rxCount++] = packet;
     if (ivars->rxCount == kBatch) flushReceived(ivars);
 }
@@ -316,10 +330,20 @@ kern_return_t
 IMPL(MlxEthInterface, GetMaxTransferUnit) { *mtu = kMtu; return kIOReturnSuccess; }
 
 kern_return_t
-IMPL(MlxEthInterface, SetHardwareAssists) { return kIOReturnSuccess; }
+IMPL(MlxEthInterface, SetHardwareAssists)
+{
+    ETH_LOG("macOS chose hardware assists 0x%x", hardwareAssists);
+    return kIOReturnSuccess;
+}
 
 kern_return_t
-IMPL(MlxEthInterface, GetHardwareAssists) { *hardwareAssists = 0; return kIOReturnSuccess; }
+IMPL(MlxEthInterface, GetHardwareAssists)
+{
+    *hardwareAssists = ivars->checksum ? kIOUserNetworkHWAssistTxChecksumIPHdr | kIOUserNetworkHWAssistTxChecksumTCP |
+                                         kIOUserNetworkHWAssistTxChecksumUDP | kAssistChecksumTcp6 | kAssistChecksumUdp6 |
+                                         kIOUserNetworkHWAssistRxChecksum : 0;
+    return kIOReturnSuccess;
+}
 
 void
 MlxEthInterface::GetNet(struct mlxeth_net *out)

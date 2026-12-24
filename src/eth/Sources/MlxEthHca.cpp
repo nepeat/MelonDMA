@@ -17,7 +17,7 @@
 #define ETH_LOG(fmt, ...) IOLog("MlxEth: " fmt "\n", ##__VA_ARGS__)
 
 enum { kPciCommandBusMaster = 0x0004, kCommandTimeoutMs = 10000, kInitializeTimeoutMs = 5000,
-       kOpQueryVportCounter = 0x770 };
+       kOpQueryVportCounter = 0x770, kCapEthernetOffloads = 1 };
 
 /* ---- host object for Melon's core ---- */
 
@@ -241,6 +241,17 @@ MlxEthHca::QueryIdentity()
 }
 
 kern_return_t
+MlxEthHca::QueryOffloads()
+{
+    uint8_t *cap = (uint8_t *)IOMallocZero(MLX_P1_HCA_CAP_BYTES);
+    if (!cap) return kIOReturnNoMemory;
+    kern_return_t kr = QueryCap(kCapEthernetOffloads, MLX_P1_CAP_CURRENT, cap);
+    if (kr == kIOReturnSuccess) fChecksum = ETH_GET(cap, ETH_CAP_CHECKSUM) != 0;
+    IOFree(cap, MLX_P1_HCA_CAP_BYTES);
+    return kr;
+}
+
+kern_return_t
 MlxEthHca::Up()
 {
     if (fHost.DmaQuarantined()) return kIOReturnNotReady;
@@ -276,6 +287,7 @@ MlxEthHca::Up()
     }
     if (kr == kIOReturnSuccess) kr = Stage(MLXETH_STAGE_VPORT, DisableLocalLoopback());
     if (kr == kIOReturnSuccess) kr = Stage(MLXETH_STAGE_IDENTITY, QueryIdentity());
+    if (kr == kIOReturnSuccess) kr = Stage(MLXETH_STAGE_IDENTITY, QueryOffloads());
     if (kr != kIOReturnSuccess) {
         (void)Down();
         return kr;

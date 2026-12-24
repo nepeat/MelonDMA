@@ -35,6 +35,9 @@ public:
 
     kern_return_t QueryVport(uint8_t *state, struct mlxeth_net_counters *counters);
 
+    /* The card fills in and verifies IP, TCP and UDP checksums. */
+    bool          ChecksumOffload() const { return fChecksum; }
+
     const struct mlxeth_hca &Info() const { return fInfo; }
     MlxPCIDriver &Host() { return fHost; }
 
@@ -46,6 +49,7 @@ private:
     kern_return_t InitHca();
     kern_return_t DisableLocalLoopback();
     kern_return_t QueryIdentity();
+    kern_return_t QueryOffloads();
     kern_return_t Stage(uint32_t stage, kern_return_t kr);
     bool          DevicePresent();
     void          SetBusMaster(bool enable);
@@ -57,6 +61,7 @@ private:
     MlxFwPages       *fPages = NULL;
     bool              fEnabled = false;
     bool              fInitialized = false;
+    bool              fChecksum = false;
     struct mlxeth_hca fInfo = {};
 };
 

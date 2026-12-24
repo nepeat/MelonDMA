@@ -19,6 +19,7 @@
     X(CAP_UAR_4K, cmd_hca_cap, uar_4k, 0x240, 1) \
     X(CAP_LOG_UAR_PAGE_SZ, cmd_hca_cap, log_uar_page_sz, 0x490, 16) \
     X(CAP_SW_OWNER_ID, cmd_hca_cap, sw_owner_id, 0x61e, 1) \
+    X(ETH_CAP_CHECKSUM, per_protocol_networking_offload_caps, csum_cap, 0x0, 1) \
     X(INIT_HCA_SW_OWNER_ID, init_hca_in, sw_owner_id, 0x80, 128) \
     X(VPORT_MIN_INLINE, nic_vport_context, min_wqe_inline_mode, 0x5, 3) \
     X(VPORT_MTU, nic_vport_context, mtu, 0x130, 16) \

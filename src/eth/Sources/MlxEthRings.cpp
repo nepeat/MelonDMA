@@ -28,6 +28,8 @@ enum {
     kDestinationTir = 2, kActionForward = 4,
     kOpcodeSend = 0x0a, kSignalCompletion = 0x08,
     kCqeSend = 0x0, kCqeReceive = 0x2, kCqeSendError = 0xd, kCqeReceiveError = 0xe, kCqeInvalid = 0xf,
+    kCqeIpOk = 0x02, kCqeTransportOk = 0x04,
+    kSendIpChecksum = 0x40, kSendTransportChecksum = 0x80,
 };
 
 /* Every create command returns its object number in the same place, and every
@@ -370,7 +372,7 @@ MlxEthRings::TxSpace() const
 }
 
 bool
-MlxEthRings::TxPost(const uint8_t *frame, uint32_t length)
+MlxEthRings::TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums)
 {
     if (!TxSpace() || !length || length > kBufferBytes) return false;
     const uint32_t slot = fTxProducer & ((1u << kLogTx) - 1);
@@ -388,6 +390,10 @@ MlxEthRings::TxPost(const uint8_t *frame, uint32_t length)
     put32(wqe, (fTxProducer & 0xffff) << 8 | kOpcodeSend);
     put32(wqe + 4, fSq << 8 | 3);
     if (fTxProducer % kSignalEvery == kSignalEvery - 1) wqe[11] = kSignalCompletion;
+    if (checksums) {
+        wqe[20] = checksums & kChecksumTransport ? kSendIpChecksum | kSendTransportChecksum : kSendIpChecksum;
+        counters.tx_checksum++;
+    }
     put32(wqe + 32, length);
     put32(wqe + 36, fKey);
     put64(wqe + 40, fTxBuffers.iova + (uint64_t)slot * kBufferBytes);
@@ -460,7 +466,10 @@ MlxEthRings::PollRx(uint32_t budget, Receive receive, void *context)
         if (length > kBufferBytes) { counters.rx_errors++; continue; }
         counters.rx_packets++;
         counters.rx_bytes += length;
-        receive(context, fRxBuffers.cpu + (uint64_t)slot * kBufferBytes, length);
+        /* Bits 6:4 of the header type are zero when there is no TCP or UDP. */
+        const bool valid = (cqe[28] & kCqeIpOk) && (cqe[28] & kCqeTransportOk) && (cqe[29] >> 4 & 7);
+        counters.rx_checksum += valid;
+        receive(context, fRxBuffers.cpu + (uint64_t)slot * kBufferBytes, length, valid);
     }
     if (done) {
         /* The descriptors never change, so reposting is only a new count. */

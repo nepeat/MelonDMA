@@ -89,6 +89,7 @@ struct mlxeth_net_counters {
     uint64_t vport_tx_unicast, vport_tx_multicast, vport_tx_broadcast, vport_tx_errors;
     uint32_t last_error;        /* vendor syndrome << 8 | syndrome */
     uint32_t reserved;
+    uint64_t tx_checksum, rx_checksum;  /* packets whose checksums the card handled */
 };
 
 struct mlxeth_net {

@@ -28,7 +28,9 @@ struct MlxEthDma {
 class MlxEthRings {
 public:
     enum { kBufferBytes = 2048, kMinFrameBytes = 60 };
-    typedef void (*Receive)(void *context, const uint8_t *frame, uint32_t length);
+    /* For TxPost: checksums the card has to fill in. */
+    enum { kChecksumIp = 1, kChecksumTransport = 2 };
+    typedef void (*Receive)(void *context, const uint8_t *frame, uint32_t length, bool checksumValid);
 
     kern_return_t Create(MlxEthHca *hca, IOPCIDevice *pci, uint8_t bar, uint32_t vector);
 
@@ -37,8 +39,9 @@ public:
     bool          Destroy();
     void          FreeMemory();
 
+    bool          ChecksumOffload() const { return fHca->ChecksumOffload(); }
     uint32_t      TxSpace() const;
-    bool          TxPost(const uint8_t *frame, uint32_t length);
+    bool          TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums);
     void          TxKick();
     uint32_t      PollTx();
     uint32_t      PollRx(uint32_t budget, Receive receive, void *context);
