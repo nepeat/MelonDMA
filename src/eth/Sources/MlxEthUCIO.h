@@ -18,6 +18,9 @@ enum {
     kMlxEthDown,        /* HCA teardown */
     kMlxEthGetHca,      /* bring-up result and identity */
     kMlxEthGetCap,      /* one window of a capability page, while up */
+    kMlxEthNetUp,       /* HCA if needed, queues and a network interface */
+    kMlxEthNetDown,     /* removes the interface and its queues, not the HCA */
+    kMlxEthGetNet,      /* interface name and counters */
     kMlxEthMethodCount
 };
 
@@ -75,6 +78,22 @@ struct mlxeth_cap_req {
 struct mlxeth_cap {
     uint32_t status, fw_syndrome;
     uint8_t  data[MLXETH_CAP_WINDOW];
+};
+
+struct mlxeth_net_counters {
+    uint64_t interrupts, events;
+    uint64_t tx_packets, tx_bytes, tx_errors, tx_dropped, tx_full;
+    uint64_t rx_packets, rx_bytes, rx_errors, rx_no_buffer;
+    uint64_t vport_rx_unicast, vport_rx_multicast, vport_rx_broadcast, vport_rx_errors;
+    uint64_t vport_tx_unicast, vport_tx_multicast, vport_tx_broadcast, vport_tx_errors;
+    uint32_t last_error;        /* vendor syndrome << 8 | syndrome */
+    uint32_t reserved;
+};
+
+struct mlxeth_net {
+    uint32_t up, enabled, link, interrupt_index;
+    char     name[16];
+    struct mlxeth_net_counters counters;
 };
 
 struct mlxeth_probe {

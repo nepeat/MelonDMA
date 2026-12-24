@@ -10,10 +10,13 @@
 #include <PCIDriverKit/IOPCIDevice.iig>
 
 class MlxEthUserClient;
+class MlxEthInterface;
+class MlxEthRings;
 struct mlxeth_probe;
 struct mlxeth_hca;
 struct mlxeth_cap;
 struct mlxeth_cap_req;
+struct mlxeth_net;
 
 class MlxEthDriver : public IOService
 {
@@ -32,6 +35,17 @@ public:
     kern_return_t HcaDown() LOCALONLY;
     void          GetHca(struct mlxeth_hca * out) LOCALONLY;
     void          GetCap(const struct mlxeth_cap_req * req, struct mlxeth_cap * out) LOCALONLY;
+    kern_return_t NetUp() LOCALONLY;
+    kern_return_t NetDown() LOCALONLY;
+    void          GetNet(struct mlxeth_net * out) LOCALONLY;
+
+    /* For MlxEthInterface. */
+    bool          GetNetResources(IOPCIDevice ** pci, MlxEthRings ** rings, uint32_t * interruptIndex,
+                                  uint8_t * mac) LOCALONLY;
+    kern_return_t QueryLink(uint8_t * link) LOCALONLY;
+    void          InterfaceStarted(MlxEthInterface * interface) LOCALONLY;
+    void          InterfaceStopped(MlxEthInterface * interface) LOCALONLY;
+
     void          ClientGone(MlxEthUserClient * client) LOCALONLY;
 };
 

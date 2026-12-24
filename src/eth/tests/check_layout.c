@@ -119,6 +119,21 @@ WIDTH(DELETE_FTE_TABLE_ID, delete_fte_in, table_id);
 WIDTH(DELETE_FTE_INDEX, delete_fte_in, flow_index);
 WIDTH(DESTROY_EQ_NUMBER, destroy_eq_in, eq_number);
 WIDTH(DESTROY_OBJECT_ID, destroy_sq_in, sqn);
+WIDTH(MKEY_ACCESS_MODE, create_mkey_in, memory_key_mkey_entry.access_mode_1_0);
+WIDTH(MKEY_LOCAL_WRITE, create_mkey_in, memory_key_mkey_entry.lw);
+WIDTH(MKEY_LOCAL_READ, create_mkey_in, memory_key_mkey_entry.lr);
+WIDTH(MKEY_QPN, create_mkey_in, memory_key_mkey_entry.qpn);
+WIDTH(MKEY_LENGTH64, create_mkey_in, memory_key_mkey_entry.length64);
+WIDTH(MKEY_PD, create_mkey_in, memory_key_mkey_entry.pd);
+WIDTH(MKEY_INDEX, create_mkey_out, mkey_index);
+WIDTH(COUNTER_RX_ERRORS, query_vport_counter_out, received_errors.packets);
+WIDTH(COUNTER_TX_ERRORS, query_vport_counter_out, transmit_errors.packets);
+WIDTH(COUNTER_RX_BROADCAST, query_vport_counter_out, received_eth_broadcast.packets);
+WIDTH(COUNTER_TX_BROADCAST, query_vport_counter_out, transmitted_eth_broadcast.packets);
+WIDTH(COUNTER_RX_UNICAST, query_vport_counter_out, received_eth_unicast.packets);
+WIDTH(COUNTER_TX_UNICAST, query_vport_counter_out, transmitted_eth_unicast.packets);
+WIDTH(COUNTER_RX_MULTICAST, query_vport_counter_out, received_eth_multicast.packets);
+WIDTH(COUNTER_TX_MULTICAST, query_vport_counter_out, transmitted_eth_multicast.packets);
 
 #define X(layout, bytes) \
     _Static_assert(sizeof(struct mlx5_ifc_##layout##_bits) == 8 * (bytes), #layout " size");

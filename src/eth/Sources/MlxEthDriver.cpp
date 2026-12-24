@@ -9,11 +9,13 @@
 
 #include <DriverKit/IOLib.h>
 #include <DriverKit/IOUserClient.h>
-#include <PCIDriverKit/IOPCIDevice.h>
+#include <DriverKit/IOInterruptDispatchSource.h>
+#include <PCIDriverKit/PCIDriverKit.h>
 
 #include "MlxDriverKitCompat.h"
 #include "MlxRegs.hpp"
 #include "MlxEthHca.hpp"
+#include "MlxEthRings.hpp"
 #include "MlxEthUCIO.h"
 #include "MlxP1Encoding.hpp"
 
@@ -25,9 +27,14 @@ enum {
     kPciCommandMemory  = 0x0002,
     kInitSegmentBytes  = sizeof(struct MlxInitSeg),
     kMaxClients        = 4,
+    kVectorsWanted     = 9,
+    kVectorIndices     = 32,
+    kNoInterrupt       = 0xffffffff,
+    kStopTimeoutMs     = 5000,
 };
 
 class MlxEthUserClient;
+class MlxEthInterface;
 
 struct MlxEthDriver_IVars {
     IOPCIDevice      *pci;
@@ -39,12 +46,17 @@ struct MlxEthDriver_IVars {
     IOLock           *lock;       /* device access and the client list */
     IOLock           *hcaLock;    /* bring-up, teardown and firmware commands */
     MlxEthHca        *hca;
+    MlxEthRings      *rings;      /* set and cleared under hcaLock with no interface */
+    MlxEthInterface  *interface;  /* under lock */
+    uint32_t          interruptIndex;
+    bool              interruptsConfigured;
     bool              stopping;
     MlxEthUserClient *clients[kMaxClients];
 };
 
 #include "MlxEthDriver.h"
 #include "MlxEthUserClient.h"
+#include "MlxEthInterface.h"
 
 bool
 MlxEthDriver::init()
@@ -55,6 +67,7 @@ MlxEthDriver::init()
     ivars->lock = IOLockAlloc();
     ivars->hcaLock = IOLockAlloc();
     ivars->hca = new MlxEthHca();
+    ivars->interruptIndex = kNoInterrupt;
     return ivars->lock && ivars->hcaLock && ivars->hca;
 }
 
@@ -144,9 +157,7 @@ IMPL(MlxEthDriver, Stop)
 
     /* Close turns off memory decode and bus mastering, so firmware has to give
      * its pages back first. */
-    IOLockLock(ivars->hcaLock);
-    (void)ivars->hca->Down();
-    IOLockUnlock(ivars->hcaLock);
+    (void)HcaDown();
 
     IOLockLock(ivars->lock);
     IOPCIDevice *pci = ivars->pci;
@@ -203,22 +214,180 @@ MlxEthDriver::Detach()
     return Terminate(0);
 }
 
+/* Vectors are allocated once per device and before firmware starts, because
+ * firmware looks at the MSI-X enable bit when it initializes. */
+static void
+configureInterrupts(MlxEthDriver_IVars *ivars)
+{
+    if (ivars->interruptsConfigured) return;
+    ivars->interruptsConfigured = true;
+    kern_return_t kr = ivars->pci->ConfigureInterrupts(kIOInterruptTypePCIMessagedX, 1, kVectorsWanted, 0);
+    for (uint32_t i = 0; i < kVectorIndices; i++) {
+        uint64_t type = 0;
+        if (IOInterruptDispatchSource::GetInterruptType(ivars->pci, i, &type) == kIOReturnSuccess &&
+            type & kIOInterruptTypePCIMessagedX) {
+            ivars->interruptIndex = i;
+            break;
+        }
+    }
+    ETH_LOG("MSI-X: 0x%x, first index %d", kr, (int)ivars->interruptIndex);
+}
+
+static kern_return_t
+hcaUpLocked(MlxEthDriver_IVars *ivars)
+{
+    if (ivars->stopping || !ivars->pci) return kIOReturnNotAttached;
+    configureInterrupts(ivars);
+    return ivars->hca->Up();
+}
+
 kern_return_t
 MlxEthDriver::HcaUp()
 {
     IOLockLock(ivars->hcaLock);
-    kern_return_t kr = ivars->stopping ? kIOReturnNotAttached : ivars->hca->Up();
+    kern_return_t kr = hcaUpLocked(ivars);
     IOLockUnlock(ivars->hcaLock);
     return kr;
+}
+
+/* Takes the interface down and waits for its last handler. */
+static kern_return_t
+stopInterface(MlxEthDriver_IVars *ivars)
+{
+    IOLockLock(ivars->lock);
+    MlxEthInterface *interface = ivars->interface;
+    if (interface) interface->retain();
+    IOLockUnlock(ivars->lock);
+    if (!interface) return kIOReturnSuccess;
+    kern_return_t kr = interface->Terminate(0);
+    interface->release();
+    for (uint32_t waited = 0; waited < kStopTimeoutMs; waited += 10) {
+        IOLockLock(ivars->lock);
+        const bool gone = !ivars->interface;
+        IOLockUnlock(ivars->lock);
+        if (gone) return kIOReturnSuccess;
+        IOSleep(10);
+    }
+    ETH_LOG("the interface did not stop: terminate 0x%x", kr);
+    return kIOReturnTimeout;
+}
+
+/* Frees the queues. If firmware refuses a destroy, TEARDOWN_HCA has to run
+ * before their memory can go. */
+static kern_return_t
+destroyRings(MlxEthDriver_IVars *ivars)
+{
+    if (!ivars->rings) return kIOReturnSuccess;
+    const bool clean = ivars->rings->Destroy();
+    kern_return_t kr = clean ? kIOReturnSuccess : ivars->hca->Down();
+    ivars->rings->FreeMemory();
+    delete ivars->rings;
+    ivars->rings = NULL;
+    ETH_LOG("rings destroyed%s", clean ? "" : " by HCA teardown");
+    return clean ? kr : kIOReturnIOError;
 }
 
 kern_return_t
 MlxEthDriver::HcaDown()
 {
     IOLockLock(ivars->hcaLock);
-    kern_return_t kr = ivars->hca->Down();
+    kern_return_t kr = stopInterface(ivars);
+    /* A data path that may still run must not lose its queues. Turning bus
+     * mastering off leaves the device harmless instead. */
+    if (kr != kIOReturnSuccess) ivars->hca->Host().EnterDmaQuarantine(0x4e455455u); /* 'NETU' */
+    else kr = destroyRings(ivars);
+    kern_return_t down = ivars->hca->Down();
+    IOLockUnlock(ivars->hcaLock);
+    return kr != kIOReturnSuccess ? kr : down;
+}
+
+kern_return_t
+MlxEthDriver::NetUp()
+{
+    IOLockLock(ivars->hcaLock);
+    kern_return_t kr = ivars->rings ? kIOReturnSuccess : hcaUpLocked(ivars);
+    if (kr == kIOReturnSuccess && ivars->interruptIndex == kNoInterrupt) kr = kIOReturnNoInterrupt;
+    if (kr == kIOReturnSuccess && !ivars->rings) {
+        ivars->rings = new MlxEthRings();
+        kr = ivars->rings ? ivars->rings->Create(ivars->hca, ivars->pci, ivars->barIndex, 0) : kIOReturnNoMemory;
+        if (kr == kIOReturnSuccess) {
+            IOService *service = NULL;
+            kr = Create(this, "MlxEthInterfaceProperties", &service);
+            ETH_LOG("interface create: 0x%x", kr);
+            if (service) service->release();
+            IOLockLock(ivars->lock);
+            const bool started = ivars->interface != NULL;
+            IOLockUnlock(ivars->lock);
+            if (kr == kIOReturnSuccess && !started) kr = kIOReturnNotReady;
+        }
+        if (kr != kIOReturnSuccess && stopInterface(ivars) == kIOReturnSuccess) (void)destroyRings(ivars);
+    }
     IOLockUnlock(ivars->hcaLock);
     return kr;
+}
+
+kern_return_t
+MlxEthDriver::NetDown()
+{
+    IOLockLock(ivars->hcaLock);
+    kern_return_t kr = stopInterface(ivars);
+    if (kr == kIOReturnSuccess) kr = destroyRings(ivars);
+    IOLockUnlock(ivars->hcaLock);
+    return kr;
+}
+
+void
+MlxEthDriver::GetNet(struct mlxeth_net *out)
+{
+    IOLockLock(ivars->hcaLock);
+    IOLockLock(ivars->lock);
+    MlxEthInterface *interface = ivars->interface;
+    if (interface) interface->retain();
+    IOLockUnlock(ivars->lock);
+    if (interface) { interface->GetNet(out); interface->release(); }
+    if (ivars->rings) {
+        uint8_t link = 0;
+        out->counters = ivars->rings->counters;
+        (void)ivars->hca->QueryVport(&link, &out->counters);
+    }
+    IOLockUnlock(ivars->hcaLock);
+}
+
+/* NetUp holds hcaLock while the interface starts, so these take no lock. */
+bool
+MlxEthDriver::GetNetResources(IOPCIDevice **pci, MlxEthRings **rings, uint32_t *interruptIndex, uint8_t *mac)
+{
+    if (!ivars->rings || !ivars->pci) return false;
+    *pci = ivars->pci;
+    *rings = ivars->rings;
+    *interruptIndex = ivars->interruptIndex;
+    memcpy(mac, ivars->hca->Info().mac, 6);
+    return true;
+}
+
+kern_return_t
+MlxEthDriver::QueryLink(uint8_t *link)
+{
+    return ivars->hca->QueryVport(link, NULL);
+}
+
+void
+MlxEthDriver::InterfaceStarted(MlxEthInterface *interface)
+{
+    IOLockLock(ivars->lock);
+    interface->retain();
+    ivars->interface = interface;
+    IOLockUnlock(ivars->lock);
+}
+
+void
+MlxEthDriver::InterfaceStopped(MlxEthInterface *interface)
+{
+    IOLockLock(ivars->lock);
+    const bool found = ivars->interface == interface;
+    if (found) ivars->interface = NULL;
+    IOLockUnlock(ivars->lock);
+    if (found) interface->release();
 }
 
 void

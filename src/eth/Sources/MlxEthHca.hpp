@@ -30,6 +30,11 @@ public:
     kern_return_t Exec(uint32_t opcode, const void *in, uint32_t inSize,
                        void *out, uint32_t outSize);
 
+    /* Firmware asks for pages with an event while the HCA is up. */
+    void          PageRequest(uint16_t function, int32_t pages);
+
+    kern_return_t QueryVport(uint8_t *state, struct mlxeth_net_counters *counters);
+
     const struct mlxeth_hca &Info() const { return fInfo; }
     MlxPCIDriver &Host() { return fHost; }
 

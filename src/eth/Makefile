@@ -27,12 +27,12 @@ CXXFLAGS := -std=c++17 -arch arm64e -isysroot $(DKSDK) $(INCS) -O2 -g -Wall -Wex
     -fno-rtti -fno-exceptions
 IIGFLAGS := -x c++ -isysroot $(DKSDK) -D__IIG=1 -Wno-inconsistent-missing-override $(INCS)
 
-CLASSES := MlxEthDriver MlxEthUserClient
+CLASSES := MlxEthDriver MlxEthUserClient MlxEthInterface
 GEN_H   := $(CLASSES:%=$(B)/gen/%.h)
 SRCS    := $(CLASSES:%=Sources/%.cpp)
 CORE    := MlxCmd MlxFwPages
 HDRS    := $(wildcard Sources/*.h Sources/*.hpp Sources/melon/*.h $(MELON)/*/*.h $(MELON)/*/*.hpp)
-OBJS    := $(SRCS:Sources/%.cpp=$(B)/%.o) $(B)/MlxEthHca.o $(CORE:%=$(B)/melon/%.o) $(CLASSES:%=$(B)/gen/%.iig.o)
+OBJS    := $(SRCS:Sources/%.cpp=$(B)/%.o) $(B)/MlxEthHca.o $(B)/MlxEthRings.o $(CORE:%=$(B)/melon/%.o) $(CLASSES:%=$(B)/gen/%.iig.o)
 
 .PHONY: all check check-layout dext app tool clean
 .SECONDARY:
@@ -65,7 +65,7 @@ check: $(OBJS)
 
 $(B)/MlxEth: $(OBJS)
 	$(CXX) $(CXXFLAGS) -F $(DKSDK)/System/DriverKit/System/Library/Frameworks $(OBJS) \
-	    -framework DriverKit -framework PCIDriverKit -o $@
+	    -framework DriverKit -framework PCIDriverKit -framework NetworkingDriverKit -o $@
 
 # Field offsets against a pinned Linux release. The headers are fetched, not kept.
 LINUX_TAG := v6.12

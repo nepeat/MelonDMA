@@ -119,7 +119,22 @@
     X(DELETE_FTE_TABLE_ID, delete_fte_in, table_id, 0xa8, 24) \
     X(DELETE_FTE_INDEX, delete_fte_in, flow_index, 0x100, 32) \
     X(DESTROY_EQ_NUMBER, destroy_eq_in, eq_number, 0x58, 8) \
-    X(DESTROY_OBJECT_ID, destroy_sq_in, sqn, 0x48, 24)
+    X(DESTROY_OBJECT_ID, destroy_sq_in, sqn, 0x48, 24) \
+    X(MKEY_ACCESS_MODE, create_mkey_in, memory_key_mkey_entry.access_mode_1_0, 0x96, 2) \
+    X(MKEY_LOCAL_WRITE, create_mkey_in, memory_key_mkey_entry.lw, 0x94, 1) \
+    X(MKEY_LOCAL_READ, create_mkey_in, memory_key_mkey_entry.lr, 0x95, 1) \
+    X(MKEY_QPN, create_mkey_in, memory_key_mkey_entry.qpn, 0xa0, 24) \
+    X(MKEY_LENGTH64, create_mkey_in, memory_key_mkey_entry.length64, 0xe0, 1) \
+    X(MKEY_PD, create_mkey_in, memory_key_mkey_entry.pd, 0xe8, 24) \
+    X(MKEY_INDEX, create_mkey_out, mkey_index, 0x48, 24) \
+    X(COUNTER_RX_ERRORS, query_vport_counter_out, received_errors.packets, 0x80, 64) \
+    X(COUNTER_TX_ERRORS, query_vport_counter_out, transmit_errors.packets, 0x100, 64) \
+    X(COUNTER_RX_BROADCAST, query_vport_counter_out, received_eth_broadcast.packets, 0x380, 64) \
+    X(COUNTER_TX_BROADCAST, query_vport_counter_out, transmitted_eth_broadcast.packets, 0x400, 64) \
+    X(COUNTER_RX_UNICAST, query_vport_counter_out, received_eth_unicast.packets, 0x480, 64) \
+    X(COUNTER_TX_UNICAST, query_vport_counter_out, transmitted_eth_unicast.packets, 0x500, 64) \
+    X(COUNTER_RX_MULTICAST, query_vport_counter_out, received_eth_multicast.packets, 0x580, 64) \
+    X(COUNTER_TX_MULTICAST, query_vport_counter_out, transmitted_eth_multicast.packets, 0x600, 64)
 
 /* Structure sizes in bytes, without any trailing page list. */
 #define MLXETH_SIZES(X) \
@@ -146,7 +161,9 @@
     X(modify_vport_state_in, 16) \
     X(query_vport_state_out, 16) \
     X(query_vport_counter_out, 528) \
-    X(wq, 192)
+    X(wq, 192) \
+    X(create_mkey_in, 272) \
+    X(query_vport_counter_in, 32)
 
 enum {
 #define X(name, layout, field, offset, width) L_##name = offset, W_##name = width,

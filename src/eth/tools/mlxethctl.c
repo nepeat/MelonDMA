@@ -120,8 +120,8 @@ static const struct field ethernet_fields[] = {
 static const struct field flow_fields[] = {
     { "nic_rx.ft_support", 0x200, 1 }, { "nic_rx.modify_root", 0x204, 1 },
     { "nic_rx.log_max_ft_size", 0x222, 6 }, { "nic_rx.max_ft_level", 0x238, 8 },
-    { "nic_rx.log_max_ft_num", 0x258, 8 }, { "nic_rx.log_max_destination", 0x270, 8 },
-    { "nic_rx.log_max_flow", 0x298, 8 }, { NULL, 0, 0 } };
+    { "nic_rx.log_max_ft_num", 0x278, 8 }, { "nic_rx.log_max_destination", 0x298, 8 },
+    { "nic_rx.log_max_flow", 0x2b8, 8 }, { NULL, 0, 0 } };
 
 static int print_caps(io_connect_t c, uint64_t generation, bool raw)
 {
@@ -154,19 +154,47 @@ static int print_caps(io_connect_t c, uint64_t generation, bool raw)
     return 0;
 }
 
+static int print_net(io_connect_t c, uint64_t generation)
+{
+    struct mlxeth_req r = { MLXETH_ABI, 0, generation };
+    struct mlxeth_net s;
+    size_t n = sizeof(s);
+    kern_return_t kr = IOConnectCallStructMethod(c, kMlxEthGetNet, &r, sizeof(r), &s, &n);
+    if (kr) { fprintf(stderr, "  net query failed: 0x%x\n", kr); return 1; }
+    const struct mlxeth_net_counters *k = &s.counters;
+    if (!s.up) { printf("  no network interface\n"); return 0; }
+    printf("  interface %.16s: %s, link %s, interrupt index %u\n", s.name[0] ? s.name : "(unnamed)",
+           s.enabled ? "enabled" : "disabled", s.link ? "up" : "down", s.interrupt_index);
+    printf("  interrupts %llu, events %llu\n", k->interrupts, k->events);
+    printf("  sent %llu packets %llu bytes, %llu errors, %llu dropped, ring full %llu times\n",
+           k->tx_packets, k->tx_bytes, k->tx_errors, k->tx_dropped, k->tx_full);
+    printf("  received %llu packets %llu bytes, %llu errors, %llu without a buffer\n",
+           k->rx_packets, k->rx_bytes, k->rx_errors, k->rx_no_buffer);
+    printf("  card counted in  %llu unicast %llu multicast %llu broadcast %llu errors\n",
+           k->vport_rx_unicast, k->vport_rx_multicast, k->vport_rx_broadcast, k->vport_rx_errors);
+    printf("  card counted out %llu unicast %llu multicast %llu broadcast %llu errors\n",
+           k->vport_tx_unicast, k->vport_tx_multicast, k->vport_tx_broadcast, k->vport_tx_errors);
+    if (k->last_error) printf("  last completion error: vendor 0x%02x syndrome 0x%02x\n",
+                              k->last_error >> 8 & 0xff, k->last_error & 0xff);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    static const char *commands[] = { "probe", "hca", "up", "caps", "rawcaps", "down", "detach", NULL };
+    static const char *commands[] = { "probe", "hca", "up", "caps", "rawcaps", "down", "netup", "net", "netdown", "detach", NULL };
     const char *cmd = argc > 1 ? argv[1] : "probe";
     int want = -1, known = 0;
     if (argc > 3 && !strcmp(argv[2], "-f")) want = atoi(argv[3]);
     for (int i = 0; commands[i]; i++) known |= !strcmp(cmd, commands[i]);
     if (!known) {
-        fprintf(stderr, "usage: mlxethctl probe|hca|up|caps|rawcaps|down|detach [-f function]\n"
+        fprintf(stderr, "usage: mlxethctl probe|hca|up|caps|rawcaps|down|netup|net|netdown|detach [-f function]\n"
                         "  probe, hca  read only\n"
                         "  up          command queue, ENABLE_HCA, pages, INIT_HCA\n"
                         "  caps        query capabilities (needs up)\n"
                         "  down        TEARDOWN_HCA, pages back, DISABLE_HCA\n"
+                        "  netup       up if needed, then queues and a network interface\n"
+                        "  net         interface name and counters\n"
+                        "  netdown     remove the interface and its queues\n"
                         "  detach      stop this driver instance so a new version can load\n");
         return 2;
     }
@@ -193,6 +221,9 @@ int main(int argc, char **argv)
         if (!strcmp(cmd, "detach")) bad |= status_call(c, kMlxEthDetach, p.generation, "detach");
         if (!strcmp(cmd, "up")) bad |= status_call(c, kMlxEthUp, p.generation, "up");
         if (!strcmp(cmd, "down")) bad |= status_call(c, kMlxEthDown, p.generation, "down");
+        if (!strcmp(cmd, "netup")) bad |= status_call(c, kMlxEthNetUp, p.generation, "netup");
+        if (!strcmp(cmd, "netdown")) bad |= status_call(c, kMlxEthNetDown, p.generation, "netdown");
+        if (!strcmp(cmd, "net") || !strcmp(cmd, "netup")) bad |= print_net(c, p.generation);
         if (!strcmp(cmd, "up") || !strcmp(cmd, "down") || !strcmp(cmd, "hca"))
             bad |= print_hca(c, p.generation);
         if (!strcmp(cmd, "caps") || !strcmp(cmd, "rawcaps"))

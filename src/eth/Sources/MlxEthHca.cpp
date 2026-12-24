@@ -16,7 +16,8 @@
 
 #define ETH_LOG(fmt, ...) IOLog("MlxEth: " fmt "\n", ##__VA_ARGS__)
 
-enum { kPciCommandBusMaster = 0x0004, kCommandTimeoutMs = 10000 };
+enum { kPciCommandBusMaster = 0x0004, kCommandTimeoutMs = 10000, kInitializeTimeoutMs = 5000,
+       kOpQueryVportCounter = 0x770 };
 
 /* ---- host object for Melon's core ---- */
 
@@ -231,8 +232,12 @@ MlxEthHca::Up()
     if (IsUp()) return kIOReturnSuccess;
     memset(&fInfo, 0, sizeof(fInfo));
     if (!DevicePresent()) return Stage(MLXETH_STAGE_DEVICE, kIOReturnNotReady);
-    if (mlxMMIORead32BE(fPci, fBar, offsetof(struct MlxInitSeg, initializing)) >> 31)
-        return Stage(MLXETH_STAGE_DEVICE, kIOReturnBusy);
+    /* Firmware sets this for a moment after a reset and after DISABLE_HCA. */
+    for (uint32_t waited = 0; mlxMMIORead32BE(fPci, fBar, offsetof(struct MlxInitSeg, initializing)) >> 31;
+         waited += 10) {
+        if (waited >= kInitializeTimeoutMs) return Stage(MLXETH_STAGE_DEVICE, kIOReturnTimeout);
+        IOSleep(10);
+    }
 
     SetBusMaster(true);
     fCmd = new MlxCmd();
@@ -312,6 +317,37 @@ MlxEthHca::Down()
     fEnabled = fInitialized = false;
     ETH_LOG("HCA down: 0x%x, %u of %u pages returned", result, returned, requested);
     return result;
+}
+
+void
+MlxEthHca::PageRequest(uint16_t function, int32_t pages)
+{
+    kern_return_t kr = fPages ? fPages->HandleRuntimePageRequest(function, pages) : kIOReturnNotReady;
+    ETH_LOG("firmware asked for %d pages for function id %u: 0x%x", pages, function, kr);
+}
+
+kern_return_t
+MlxEthHca::QueryVport(uint8_t *link, struct mlxeth_net_counters *counters)
+{
+    uint8_t state[16] = {};
+    kern_return_t kr = Simple(MLX_CMD_OP_QUERY_VPORT_STATE, state, sizeof(state));
+    if (kr != kIOReturnSuccess) return kr;
+    *link = (uint8_t)ETH_GET(state, QUERY_VPORT_STATE_OPER);
+    if (!counters) return kr;
+
+    uint8_t in[S_query_vport_counter_in] = {}, out[S_query_vport_counter_out] = {};
+    mlxSetBits(in, 0, 16, kOpQueryVportCounter);
+    kr = Exec(kOpQueryVportCounter, in, sizeof(in), out, sizeof(out));
+    if (kr != kIOReturnSuccess) return kr;
+    counters->vport_rx_unicast = ETH_GET(out, COUNTER_RX_UNICAST);
+    counters->vport_rx_multicast = ETH_GET(out, COUNTER_RX_MULTICAST);
+    counters->vport_rx_broadcast = ETH_GET(out, COUNTER_RX_BROADCAST);
+    counters->vport_rx_errors = ETH_GET(out, COUNTER_RX_ERRORS);
+    counters->vport_tx_unicast = ETH_GET(out, COUNTER_TX_UNICAST);
+    counters->vport_tx_multicast = ETH_GET(out, COUNTER_TX_MULTICAST);
+    counters->vport_tx_broadcast = ETH_GET(out, COUNTER_TX_BROADCAST);
+    counters->vport_tx_errors = ETH_GET(out, COUNTER_TX_ERRORS);
+    return kr;
 }
 
 void

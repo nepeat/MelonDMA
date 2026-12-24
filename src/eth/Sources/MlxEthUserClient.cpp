@@ -76,6 +76,9 @@ MlxEthUserClient::ExternalMethod(uint64_t selector, IOUserClientMethodArguments 
         { sizeof(struct mlxeth_req), sizeof(struct mlxeth_status) },
         { sizeof(struct mlxeth_req), sizeof(struct mlxeth_hca) },
         { sizeof(struct mlxeth_cap_req), sizeof(struct mlxeth_cap) },
+        { sizeof(struct mlxeth_req), sizeof(struct mlxeth_status) },
+        { sizeof(struct mlxeth_req), sizeof(struct mlxeth_status) },
+        { sizeof(struct mlxeth_req), sizeof(struct mlxeth_net) },
     };
     if (!a || selector >= kMlxEthMethodCount) return kIOReturnUnsupported;
     const size_t inLength = a->structureInput ? a->structureInput->getLength() : 0;
@@ -112,6 +115,15 @@ MlxEthUserClient::ExternalMethod(uint64_t selector, IOUserClientMethodArguments 
         break;
     case kMlxEthGetCap:
         driver->GetCap((const struct mlxeth_cap_req *)req, (struct mlxeth_cap *)out);
+        break;
+    case kMlxEthNetUp:
+        ((struct mlxeth_status *)out)->status = (uint32_t)driver->NetUp();
+        break;
+    case kMlxEthNetDown:
+        ((struct mlxeth_status *)out)->status = (uint32_t)driver->NetDown();
+        break;
+    case kMlxEthGetNet:
+        driver->GetNet((struct mlxeth_net *)out);
         break;
     }
     IOLockUnlock(ivars->lock);
