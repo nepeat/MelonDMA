@@ -19,6 +19,7 @@ build2/
 # the Makefile signs and copies. Compiled bundles land under build/.
 *.dext
 !src/dext/MlxRDMA.dext/
+!src/eth/MlxEth.dext/
 *.app
 
 # Xcode

@@ -1,0 +1,28 @@
+#ifndef MLXETH_USERCLIENT_IIG
+#define MLXETH_USERCLIENT_IIG
+
+#include <DriverKit/IOUserClient.iig>
+
+class MlxEthDriver;
+
+class MlxEthUserClient : public IOUserClient
+{
+public:
+    virtual bool init() override;
+    virtual void free() override;
+
+    virtual kern_return_t Start(IOService * provider) LOCAL;
+    virtual kern_return_t Stop(IOService * provider) LOCAL;
+
+    virtual kern_return_t ExternalMethod(
+        uint64_t                           selector,
+        IOUserClientMethodArguments      * arguments,
+        const IOUserClientMethodDispatch * dispatch,
+        OSObject                         * target,
+        void                             * reference) LOCAL;
+
+    /* The driver is stopping; refuse every later call. */
+    void Detach() LOCALONLY;
+};
+
+#endif

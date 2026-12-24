@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>MlxEth</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.melondma.ethernet.dext</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>MelonDMA Ethernet</string>
+	<key>CFBundlePackageType</key>
+	<string>DEXT</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.1</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>DriverKit</string>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>0.0.1</string>
+	<key>IOKitPersonalities</key>
+	<dict>
+		<key>MlxEthDriver</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.melondma.ethernet.dext</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<!-- BlueField-2 ConnectX-6 Dx host functions only. Never c2d1, the
+			     RShim (c2d3) or the ConnectX-4/5 IDs that MlxRDMA.dext owns. -->
+			<key>IOPCIMatch</key>
+			<string>0xa2d615b3</string>
+			<key>IOPCITunnelCompatible</key>
+			<true/>
+			<!-- AppleEthernetMLX5 matches every 15b3 Ethernet function. -->
+			<key>IOProbeScore</key>
+			<integer>5000</integer>
+			<key>IOProviderClass</key>
+			<string>IOPCIDevice</string>
+			<key>IOUserClass</key>
+			<string>MlxEthDriver</string>
+			<key>IOUserServerName</key>
+			<string>com.melondma.ethernet.dext</string>
+			<key>MlxEthUserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOServiceDEXTEntitlements</key>
+				<array>
+					<string>com.apple.developer.driverkit.userclient-access</string>
+				</array>
+				<key>IOUserClass</key>
+				<string>MlxEthUserClient</string>
+			</dict>
+		</dict>
+	</dict>
+	<key>OSBundleLibraries</key>
+	<dict>
+		<key>com.apple.DriverKit</key>
+		<string>20.0</string>
+		<key>com.apple.driverkit-family.ApplePCIDriverKit</key>
+		<string>20.0</string>
+	</dict>
+	<key>OSBundleUsageDescription</key>
+	<string>Ethernet over the ConnectX-6 Dx functions of a BlueField-2.</string>
+</dict>
+</plist>
