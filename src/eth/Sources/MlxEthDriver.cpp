@@ -40,7 +40,7 @@ struct MlxEthDriver_IVars {
     IOPCIDevice      *pci;
     uint8_t           barIndex;
     uint64_t          barSize;
-    uint16_t          commandAtStart;
+    uint16_t          commandAtStart, deviceControlAtStart;
     uint8_t           pcieCap, msixCap;
     uint64_t          generation;
     IOLock           *lock;       /* device access and the client list */
@@ -131,6 +131,7 @@ IMPL(MlxEthDriver, Start)
         pci->ConfigurationWrite16(0x04, ivars->commandAtStart | kPciCommandMemory);
     ivars->pcieCap = findCapability(pci, 0x10);
     ivars->msixCap = findCapability(pci, 0x11);
+    if (ivars->pcieCap) pci->ConfigurationRead16(ivars->pcieCap + 0x08, &ivars->deviceControlAtStart);
     ivars->generation = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     ivars->pci = pci;
     ivars->hca->Attach(pci, ivars->barIndex);
@@ -272,6 +273,20 @@ stopInterface(MlxEthDriver_IVars *ivars)
     return kIOReturnTimeout;
 }
 
+/* macOS sets the card's largest read to 512 bytes. Only that field is written,
+ * and a function reset puts the macOS value back. */
+static void
+setLargeReads(MlxEthDriver_IVars *ivars, bool large)
+{
+    enum { kReadRequestField = 0x7000, kReadRequest4096 = 0x5000 };
+    if (!ivars->pcieCap || !ivars->pci) return;
+    uint16_t control = 0xffff;
+    ivars->pci->ConfigurationRead16(ivars->pcieCap + 0x08, &control);
+    if (control == 0xffff) return;
+    const uint16_t field = large ? kReadRequest4096 : ivars->deviceControlAtStart & kReadRequestField;
+    ivars->pci->ConfigurationWrite16(ivars->pcieCap + 0x08, (uint16_t)((control & ~kReadRequestField) | field));
+}
+
 /* Frees the queues. If firmware refuses a destroy, TEARDOWN_HCA has to run
  * before their memory can go. */
 static kern_return_t
@@ -297,6 +312,7 @@ MlxEthDriver::HcaDown()
     if (kr != kIOReturnSuccess) ivars->hca->Host().EnterDmaQuarantine(0x4e455455u); /* 'NETU' */
     else kr = destroyRings(ivars);
     kern_return_t down = ivars->hca->Down();
+    setLargeReads(ivars, false);
     IOLockUnlock(ivars->hcaLock);
     return kr != kIOReturnSuccess ? kr : down;
 }
@@ -308,6 +324,7 @@ MlxEthDriver::NetUp(uint32_t offloadsOff)
     kern_return_t kr = ivars->rings ? kIOReturnSuccess : hcaUpLocked(ivars);
     if (kr == kIOReturnSuccess && ivars->interruptIndex == kNoInterrupt) kr = kIOReturnNoInterrupt;
     if (kr == kIOReturnSuccess && !ivars->rings) {
+        setLargeReads(ivars, !(offloadsOff & MLXETH_LARGE_READS));
         ivars->rings = new MlxEthRings();
         kr = ivars->rings ? ivars->rings->Create(ivars->hca, ivars->pci, ivars->barIndex, 0, offloadsOff) : kIOReturnNoMemory;
         if (kr == kIOReturnSuccess) {
