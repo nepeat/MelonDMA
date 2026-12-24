@@ -246,7 +246,11 @@ MlxEthHca::QueryOffloads()
     uint8_t *cap = (uint8_t *)IOMallocZero(MLX_P1_HCA_CAP_BYTES);
     if (!cap) return kIOReturnNoMemory;
     kern_return_t kr = QueryCap(kCapEthernetOffloads, MLX_P1_CAP_CURRENT, cap);
-    if (kr == kIOReturnSuccess) fChecksum = ETH_GET(cap, ETH_CAP_CHECKSUM) != 0;
+    fOffloads = 0;
+    if (kr == kIOReturnSuccess && ETH_GET(cap, ETH_CAP_CHECKSUM)) {
+        fOffloads = MLXETH_OFFLOAD_CHECKSUM;
+        if (ETH_GET(cap, ETH_CAP_LOG_MAX_LSO) >= 16) fOffloads |= MLXETH_OFFLOAD_TSO;
+    }
     IOFree(cap, MLX_P1_HCA_CAP_BYTES);
     return kr;
 }

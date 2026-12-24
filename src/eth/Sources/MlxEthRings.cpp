@@ -16,17 +16,20 @@
 #define ETH_LOG(fmt, ...) IOLog("MlxEth: " fmt "\n", ##__VA_ARGS__)
 
 enum {
-    kLogEq = 8, kLogTx = 10, kLogRx = 10, kLogTxCq = 10, kLogRxCq = 11,
+    kLogEq = 8, kLogRx = 10, kLogTxCq = 10, kLogRxCq = 11,
     kEqBytes = 64, kCqeBytes = 64, kSendStrideLog = 6, kReceiveStrideLog = 4,
     kUarPageBytes = 4096 << MLX_LOG_UAR_PAGE_SZ,
     kSignalEvery = 16,
+    kStrideBytes = 1 << kSendStrideLog, kMaxSendStrides = 3,
+    /* Control and Ethernet segments, headers, one data segment. */
+    kMaxInlineHeader = kMaxSendStrides * kStrideBytes - 48 + 2,
 
     kSendRecordWord = 1,
     kRecordTxCq = 0, kRecordRxCq = 1, kRecordSq = 2, kRecordRq = 3,
 
     kWqCyclic = 1, kQueueReset = 0, kQueueReady = 1,
     kDestinationTir = 2, kActionForward = 4,
-    kOpcodeSend = 0x0a, kSignalCompletion = 0x08,
+    kOpcodeNop = 0x00, kOpcodeSend = 0x0a, kOpcodeLargeSend = 0x0e, kSignalCompletion = 0x08,
     kCqeSend = 0x0, kCqeReceive = 0x2, kCqeSendError = 0xd, kCqeReceiveError = 0xe, kCqeInvalid = 0xf,
     kCqeIpOk = 0x02, kCqeTransportOk = 0x04,
     kSendIpChecksum = 0x40, kSendTransportChecksum = 0x80,
@@ -42,6 +45,7 @@ static_assert(L_ALLOC_UAR_INDEX == 0x48 && L_ALLOC_PD_PD == 0x48 && L_ALLOC_TD_T
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static uint16_t be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
+static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
 static void put32(uint8_t *p, uint32_t v) { v = OSSwapHostToBigInt32(v); memcpy(p, &v, 4); }
 static void put64(uint8_t *p, uint64_t v) { v = OSSwapHostToBigInt64(v); memcpy(p, &v, 8); }
 
@@ -226,7 +230,7 @@ kern_return_t
 MlxEthRings::MakeSend()
 {
     kern_return_t kr = Allocate(&fSqRing, 1u << (kLogTx + kSendStrideLog));
-    if (kr == kIOReturnSuccess) kr = Allocate(&fTxBuffers, (uint64_t)kBufferBytes << kLogTx);
+    if (kr == kIOReturnSuccess) kr = Allocate(&fTxBuffers, 1u << kLogTxBuffer);
     if (kr != kIOReturnSuccess) return kr;
 
     uint8_t tis[S_create_tis_in] = {};
@@ -326,9 +330,11 @@ MlxEthRings::MakeSteering()
 }
 
 kern_return_t
-MlxEthRings::Create(MlxEthHca *hca, IOPCIDevice *pci, uint8_t bar, uint32_t vector)
+MlxEthRings::Create(MlxEthHca *hca, IOPCIDevice *pci, uint8_t bar, uint32_t vector, uint32_t offloadsOff)
 {
     fHca = hca;
+    if (offloadsOff & MLXETH_OFFLOAD_CHECKSUM) offloadsOff |= MLXETH_OFFLOAD_TSO; /* TSO needs checksums */
+    counters.offloads = hca->Offloads() & ~offloadsOff;
     fPci = pci;
     fBar = bar;
     uint8_t in[3][16] = {};
@@ -368,36 +374,87 @@ MlxEthRings::WriteUar64(uint32_t offset, const uint32_t words[2])
 uint32_t
 MlxEthRings::TxSpace() const
 {
-    return (1u << kLogTx) - (fTxProducer - fTxConsumer);
+    /* Up to two strides and one largest frame are lost where a ring wraps. */
+    const uint32_t strides = (1u << kLogTx) - (fTxProducer - fTxConsumer);
+    const uint32_t bytes = (1u << kLogTxBuffer) - (fTxBufferHead - fTxBufferTail);
+    if (strides < 2 * kMaxSendStrides || bytes < 2 * kMaxSendBytes) return 0;
+    const uint32_t byStrides = (strides - 2) / kMaxSendStrides, byBytes = bytes / kMaxSendBytes - 1;
+    return byStrides < byBytes ? byStrides : byBytes;
+}
+
+/* Bytes before the TCP payload, or 0 when the frame is not plain TCP. */
+static uint32_t
+tcpHeaderBytes(const uint8_t *frame, uint32_t length)
+{
+    if (length < 54) return 0;
+    uint32_t tcp = 0;
+    if (be16(frame + 12) == 0x0800 && frame[23] == 6) tcp = 14 + (frame[14] & 0xfu) * 4;
+    if (be16(frame + 12) == 0x86dd && frame[20] == 6) tcp = 54;
+    return tcp && tcp + 20 <= length ? tcp + (frame[tcp + 12] >> 4) * 4u : 0;
 }
 
 bool
-MlxEthRings::TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums)
+MlxEthRings::TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums, uint32_t mss)
 {
-    if (!TxSpace() || !length || length > kBufferBytes) return false;
-    const uint32_t slot = fTxProducer & ((1u << kLogTx) - 1);
-    uint8_t *buffer = fTxBuffers.cpu + (uint64_t)slot * kBufferBytes;
-    memcpy(buffer, frame, length);
-    counters.tx_packets++;
-    counters.tx_bytes += length;
-    if (length < kMinFrameBytes) {
-        memset(buffer + length, 0, kMinFrameBytes - length);
-        length = kMinFrameBytes;
+    if (!TxSpace() || !length) return false;
+    uint32_t header = 0;
+    if (mss) {
+        header = tcpHeaderBytes(frame, length);
+        if (!header || header > kMaxInlineHeader || header >= length || length > kMaxSendBytes) return false;
+        if (length - header <= mss) header = mss = 0;
+        checksums = kChecksumTransport;
     }
-    /* Control, Ethernet and data segments: three of the four in a stride. */
+    if (!mss && length > kBufferBytes) return false;
+
+    /* Segments of 16 bytes: control, Ethernet (it holds the first two bytes of
+     * an inline header), the rest of the header, data. */
+    const uint32_t dataSegment = 32 + (header ? (header - 2 + 15) & ~15u : 0);
+    const uint32_t strides = (dataSegment + 16 + kStrideBytes - 1) / kStrideBytes;
+    while ((fTxProducer & ((1u << kLogTx) - 1)) + strides > 1u << kLogTx) {
+        const uint32_t pad = fTxProducer & ((1u << kLogTx) - 1);
+        uint8_t *wqe = fSqRing.cpu + (pad << kSendStrideLog);
+        memset(wqe, 0, 16);
+        put32(wqe, (fTxProducer & 0xffff) << 8 | kOpcodeNop);
+        put32(wqe + 4, fSq << 8 | 1);
+        fTxProducer++;
+    }
+
+    uint32_t payload = length - header;
+    const uint32_t wire = !mss && payload < kMinFrameBytes ? (uint32_t)kMinFrameBytes : payload;
+    uint32_t offset = fTxBufferHead & ((1u << kLogTxBuffer) - 1);
+    if (offset + wire > 1u << kLogTxBuffer) {
+        fTxBufferHead += (1u << kLogTxBuffer) - offset;
+        offset = 0;
+    }
+    memcpy(fTxBuffers.cpu + offset, frame + header, payload);
+    if (wire > payload) memset(fTxBuffers.cpu + offset + payload, 0, wire - payload);
+    fTxBufferHead += (wire + 63) & ~63u;
+
+    const uint32_t slot = fTxProducer & ((1u << kLogTx) - 1);
     uint8_t *wqe = fSqRing.cpu + (slot << kSendStrideLog);
-    memset(wqe, 0, 48);
-    put32(wqe, (fTxProducer & 0xffff) << 8 | kOpcodeSend);
-    put32(wqe + 4, fSq << 8 | 3);
-    if (fTxProducer % kSignalEvery == kSignalEvery - 1) wqe[11] = kSignalCompletion;
+    memset(wqe, 0, strides << kSendStrideLog);
+    put32(wqe, (fTxProducer & 0xffff) << 8 | (mss ? kOpcodeLargeSend : kOpcodeSend));
+    put32(wqe + 4, fSq << 8 | (dataSegment / 16 + 1));
+    if (++fTxUnsignaled == kSignalEvery) { wqe[11] = kSignalCompletion; fTxUnsignaled = 0; }
     if (checksums) {
         wqe[20] = checksums & kChecksumTransport ? kSendIpChecksum | kSendTransportChecksum : kSendIpChecksum;
         counters.tx_checksum++;
     }
-    put32(wqe + 32, length);
-    put32(wqe + 36, fKey);
-    put64(wqe + 40, fTxBuffers.iova + (uint64_t)slot * kBufferBytes);
-    fTxProducer++;
+    if (mss) {
+        put16(wqe + 22, (uint16_t)mss);
+        put16(wqe + 28, (uint16_t)header);
+        memcpy(wqe + 30, frame, header);
+        counters.tx_tso++;
+    }
+    put32(wqe + dataSegment, wire);
+    put32(wqe + dataSegment + 4, fKey);
+    put64(wqe + dataSegment + 8, fTxBuffers.iova + offset);
+    fTxSlots[slot].strides = strides;
+    fTxSlots[slot].bufferEnd = fTxBufferHead;
+    fTxLast = fTxProducer;
+    fTxProducer += strides;
+    counters.tx_packets++;
+    counters.tx_bytes += length;
     return true;
 }
 
@@ -405,8 +462,9 @@ void
 MlxEthRings::TxKick()
 {
     if (fTxRung == fTxProducer) return;
-    uint8_t *last = fSqRing.cpu + (((fTxProducer - 1) & ((1u << kLogTx) - 1)) << kSendStrideLog);
+    uint8_t *last = fSqRing.cpu + ((fTxLast & ((1u << kLogTx) - 1)) << kSendStrideLog);
     last[11] = kSignalCompletion;
+    fTxUnsignaled = 0;
     mlxMemoryBarrier();
     Record(kRecordSq)[kSendRecordWord] = OSSwapHostToBigInt32(fTxProducer & 0xffff);
     uint32_t words[2];
@@ -445,7 +503,10 @@ MlxEthRings::PollTx()
     uint32_t done = 0;
     while (uint8_t *cqe = NextCqe(&fTxCq)) {
         if (cqe[63] >> 4 != kCqeSend) { counters.tx_errors++; CqeError("send", cqe); }
-        fTxConsumer += (uint16_t)(be16(cqe + 60) - (uint16_t)fTxConsumer) + 1u;
+        const uint16_t index = be16(cqe + 60);
+        const TxSlot &slot = fTxSlots[index & ((1u << kLogTx) - 1)];
+        fTxConsumer += (uint16_t)(index - (uint16_t)fTxConsumer) + slot.strides;
+        fTxBufferTail = slot.bufferEnd;
         done++;
     }
     if (done) SetCqConsumer(&fTxCq);

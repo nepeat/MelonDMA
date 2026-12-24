@@ -24,9 +24,12 @@ enum {
     kMlxEthMethodCount
 };
 
+/* The card fills in and verifies checksums, and cuts large TCP sends into frames. */
+enum { MLXETH_OFFLOAD_CHECKSUM = 1, MLXETH_OFFLOAD_TSO = 2 };
+
 struct mlxeth_req {
     uint32_t abi;
-    uint32_t reserved;
+    uint32_t offloads_off;      /* kMlxEthNetUp: offloads to leave off, for comparison */
     uint64_t generation;
 };
 
@@ -90,6 +93,8 @@ struct mlxeth_net_counters {
     uint32_t last_error;        /* vendor syndrome << 8 | syndrome */
     uint32_t reserved;
     uint64_t tx_checksum, rx_checksum;  /* packets whose checksums the card handled */
+    uint64_t tx_tso;            /* sends the card cut into frames */
+    uint32_t offloads, reserved2;
 };
 
 struct mlxeth_net {

@@ -35,8 +35,8 @@ public:
 
     kern_return_t QueryVport(uint8_t *state, struct mlxeth_net_counters *counters);
 
-    /* The card fills in and verifies IP, TCP and UDP checksums. */
-    bool          ChecksumOffload() const { return fChecksum; }
+    /* MLXETH_OFFLOAD bits the card supports. */
+    uint32_t      Offloads() const { return fOffloads; }
 
     const struct mlxeth_hca &Info() const { return fInfo; }
     MlxPCIDriver &Host() { return fHost; }
@@ -61,7 +61,7 @@ private:
     MlxFwPages       *fPages = NULL;
     bool              fEnabled = false;
     bool              fInitialized = false;
-    bool              fChecksum = false;
+    uint32_t          fOffloads = 0;
     struct mlxeth_hca fInfo = {};
 };
 

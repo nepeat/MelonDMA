@@ -35,7 +35,7 @@ public:
     kern_return_t HcaDown() LOCALONLY;
     void          GetHca(struct mlxeth_hca * out) LOCALONLY;
     void          GetCap(const struct mlxeth_cap_req * req, struct mlxeth_cap * out) LOCALONLY;
-    kern_return_t NetUp() LOCALONLY;
+    kern_return_t NetUp(uint32_t offloadsOff) LOCALONLY;
     kern_return_t NetDown() LOCALONLY;
     void          GetNet(struct mlxeth_net * out) LOCALONLY;
 

@@ -30,6 +30,7 @@ public:
     virtual kern_return_t GetMaxTransferUnit(uint32_t * mtu) override LOCAL;
     virtual kern_return_t SetHardwareAssists(uint32_t hardwareAssists) override LOCAL;
     virtual kern_return_t GetHardwareAssists(uint32_t * hardwareAssists) override LOCAL;
+    virtual IOReturn getTSOOptions(IOUserNetworkTSOOptions * options) override LOCALONLY;
 
     void GetNet(struct mlxeth_net * out) LOCALONLY;
 

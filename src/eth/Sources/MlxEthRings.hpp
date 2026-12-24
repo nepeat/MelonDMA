@@ -27,21 +27,26 @@ struct MlxEthDma {
 
 class MlxEthRings {
 public:
-    enum { kBufferBytes = 2048, kMinFrameBytes = 60 };
+    enum { kBufferBytes = 2048, kMinFrameBytes = 60, kMaxSendBytes = 65536 };
     /* For TxPost: checksums the card has to fill in. */
     enum { kChecksumIp = 1, kChecksumTransport = 2 };
     typedef void (*Receive)(void *context, const uint8_t *frame, uint32_t length, bool checksumValid);
 
-    kern_return_t Create(MlxEthHca *hca, IOPCIDevice *pci, uint8_t bar, uint32_t vector);
+    kern_return_t Create(MlxEthHca *hca, IOPCIDevice *pci, uint8_t bar, uint32_t vector, uint32_t offloadsOff);
 
     /* False when firmware did not confirm a destroy. The caller then has to
      * tear the HCA down before FreeMemory. */
     bool          Destroy();
     void          FreeMemory();
 
-    bool          ChecksumOffload() const { return fHca->ChecksumOffload(); }
+    uint32_t      Offloads() const { return counters.offloads; }
+
+    /* How many frames of any size and kind can be posted now. */
     uint32_t      TxSpace() const;
-    bool          TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums);
+
+    /* With a nonzero mss the frame is one large TCP send of up to
+     * kMaxSendBytes, which the card cuts into segments of mss bytes. */
+    bool          TxPost(const uint8_t *frame, uint32_t length, uint32_t checksums, uint32_t mss);
     void          TxKick();
     uint32_t      PollTx();
     uint32_t      PollRx(uint32_t budget, Receive receive, void *context);
@@ -57,7 +62,8 @@ private:
         MlxEthDma ring;
         uint32_t  number, consumer, logSize, armSequence, doorbell;
     };
-    enum { kMaxObjects = 20 };
+    enum { kMaxObjects = 20, kLogTx = 10, kLogTxBuffer = 22 };
+    struct TxSlot { uint32_t strides, bufferEnd; };
 
     kern_return_t Allocate(MlxEthDma *d, uint64_t bytes);
     void          Release(MlxEthDma *d);
@@ -90,7 +96,11 @@ private:
     uint32_t     fUar = 0, fPd = 0, fTd = 0, fKey = 0;
     uint32_t     fEq = 0, fEqConsumer = 0;
     uint32_t     fSq = 0, fTis = 0, fRq = 0, fTir = 0, fTable = 0, fGroup = 0;
-    uint32_t     fTxProducer = 0, fTxConsumer = 0, fTxRung = 0;
+    /* The producer and consumer count 64-byte strides; a send takes one to
+     * three. Its bytes sit in one piece in fTxBuffers, used as a ring. */
+    TxSlot       fTxSlots[1 << kLogTx] = {};
+    uint32_t     fTxProducer = 0, fTxConsumer = 0, fTxRung = 0, fTxLast = 0, fTxUnsignaled = 0;
+    uint32_t     fTxBufferHead = 0, fTxBufferTail = 0;
     uint32_t     fRxProducer = 0;
 };
 

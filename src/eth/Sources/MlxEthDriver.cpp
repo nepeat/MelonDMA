@@ -302,14 +302,14 @@ MlxEthDriver::HcaDown()
 }
 
 kern_return_t
-MlxEthDriver::NetUp()
+MlxEthDriver::NetUp(uint32_t offloadsOff)
 {
     IOLockLock(ivars->hcaLock);
     kern_return_t kr = ivars->rings ? kIOReturnSuccess : hcaUpLocked(ivars);
     if (kr == kIOReturnSuccess && ivars->interruptIndex == kNoInterrupt) kr = kIOReturnNoInterrupt;
     if (kr == kIOReturnSuccess && !ivars->rings) {
         ivars->rings = new MlxEthRings();
-        kr = ivars->rings ? ivars->rings->Create(ivars->hca, ivars->pci, ivars->barIndex, 0) : kIOReturnNoMemory;
+        kr = ivars->rings ? ivars->rings->Create(ivars->hca, ivars->pci, ivars->barIndex, 0, offloadsOff) : kIOReturnNoMemory;
         if (kr == kIOReturnSuccess) {
             IOService *service = NULL;
             kr = Create(this, "MlxEthInterfaceProperties", &service);

@@ -21,7 +21,8 @@
 /* IFNET_CSUM_TCPIPV6 and IFNET_CSUM_UDPIPV6, which NetworkingDriverKit has no names for. */
 enum { kAssistChecksumTcp6 = 0x20, kAssistChecksumUdp6 = 0x40 };
 
-enum { kPoolPackets = 4096, kQueueDepth = 1024, kBatch = 64, kMtu = 1500, kReceiveBudget = 256,
+/* Large sends stay a little under a 64 KiB buffer, to leave room for headers. */
+enum { kPoolPackets = 4096, kLargePoolPackets = 1024, kLargestSend = MlxEthRings::kMaxSendBytes - 256, kQueueDepth = 1024, kBatch = 64, kMtu = 1500, kReceiveBudget = 256,
        kMedia = kIOUserNetworkMediaEthernetAuto | kIOUserNetworkMediaOptionFullDuplex };
 
 static const uint32_t kTransportChecksums = kIOUserNetworkPacketTxCsumTCPIPV4 | kIOUserNetworkPacketTxCsumUDPIPV4 |
@@ -35,7 +36,7 @@ struct MlxEthInterface_IVars {
     IODispatchQueue                *data;
     IOInterruptDispatchSource      *interrupt;
     OSAction                       *interruptAction, *txAction;
-    IOUserNetworkPacketBufferPool  *pool;
+    IOUserNetworkPacketBufferPool  *txPool, *rxPool;
     IOUserNetworkTxSubmissionQueue *txSubmit;
     IOUserNetworkTxCompletionQueue *txComplete;
     IOUserNetworkRxSubmissionQueue *rxSubmit;
@@ -46,7 +47,8 @@ struct MlxEthInterface_IVars {
     uint32_t                        interruptIndex;
     uint8_t                         link;
     bool                            enabled;
-    bool                            checksum;
+    uint32_t                        txBufferBytes;
+    bool                            checksum, tso;
     bool                            loggedTx, loggedRx;
 };
 
@@ -73,7 +75,8 @@ MlxEthInterface::free()
         OSSafeReleaseNULL(ivars->txComplete);
         OSSafeReleaseNULL(ivars->rxSubmit);
         OSSafeReleaseNULL(ivars->rxComplete);
-        OSSafeReleaseNULL(ivars->pool);
+        OSSafeReleaseNULL(ivars->txPool);
+        OSSafeReleaseNULL(ivars->rxPool);
         OSSafeReleaseNULL(ivars->data);
         IODelete(ivars, MlxEthInterface_IVars, 1);
     }
@@ -98,7 +101,9 @@ IMPL(MlxEthInterface, Start)
         kr = kIOReturnNotReady;
         goto fail;
     }
-    ivars->checksum = rings->ChecksumOffload();
+    ivars->checksum = rings->Offloads() & MLXETH_OFFLOAD_CHECKSUM;
+    ivars->tso = rings->Offloads() & MLXETH_OFFLOAD_TSO;
+    ivars->txBufferBytes = ivars->tso ? MlxEthRings::kMaxSendBytes : MlxEthRings::kBufferBytes;
 
 #define STEP(name, call) do { step = name; kr = (call); if (kr != kIOReturnSuccess) goto fail; } while (0)
     STEP("queue", IODispatchQueue::Create("EthData", 0, 0, &ivars->data));
@@ -110,11 +115,14 @@ IMPL(MlxEthInterface, Start)
     options.maxBuffersPerPacket = 1;
     options.poolFlags = PoolFlagMapToDext;
     options.dmaSpecification.maxAddressBits = 64;
-    STEP("pool", IOUserNetworkPacketBufferPool::CreateWithOptions(this, "MlxEth", &options, &ivars->pool));
-    STEP("tx submission", IOUserNetworkTxSubmissionQueue::Create(ivars->pool, this, kQueueDepth, 0, ivars->data, &ivars->txSubmit));
-    STEP("tx completion", IOUserNetworkTxCompletionQueue::Create(ivars->pool, this, kQueueDepth, 0, ivars->data, &ivars->txComplete));
-    STEP("rx submission", IOUserNetworkRxSubmissionQueue::Create(ivars->pool, this, kQueueDepth, 0, ivars->data, &ivars->rxSubmit));
-    STEP("rx completion", IOUserNetworkRxCompletionQueue::Create(ivars->pool, this, kQueueDepth, 0, ivars->data, &ivars->rxComplete));
+    STEP("receive pool", IOUserNetworkPacketBufferPool::CreateWithOptions(this, "MlxEthRx", &options, &ivars->rxPool));
+    if (ivars->tso) options.packetCount = options.bufferCount = kLargePoolPackets;
+    options.bufferSize = ivars->txBufferBytes;
+    STEP("send pool", IOUserNetworkPacketBufferPool::CreateWithOptions(this, "MlxEthTx", &options, &ivars->txPool));
+    STEP("tx submission", IOUserNetworkTxSubmissionQueue::Create(ivars->txPool, this, kQueueDepth, 0, ivars->data, &ivars->txSubmit));
+    STEP("tx completion", IOUserNetworkTxCompletionQueue::Create(ivars->txPool, this, kQueueDepth, 0, ivars->data, &ivars->txComplete));
+    STEP("rx submission", IOUserNetworkRxSubmissionQueue::Create(ivars->rxPool, this, kQueueDepth, 0, ivars->data, &ivars->rxSubmit));
+    STEP("rx completion", IOUserNetworkRxCompletionQueue::Create(ivars->rxPool, this, kQueueDepth, 0, ivars->data, &ivars->rxComplete));
 
     STEP("tx source", ivars->txSubmit->CopyDataQueue(&ivars->txSource));
     STEP("tx action", CreateActionTxAvailable(0, &ivars->txAction));
@@ -129,7 +137,7 @@ IMPL(MlxEthInterface, Start)
     queues[2] = ivars->rxSubmit;
     queues[3] = ivars->rxComplete;
     STEP("media", ReportAvailableMediaTypes(&media, 1));
-    STEP("register interface", RegisterEthernetInterface(mac, ivars->pool, queues, 4));
+    STEP("register interface", registerEthernetInterface(mac, queues, 4, ivars->txPool, ivars->rxPool));
     STEP("register service", RegisterService());
 
     ivars->rings = rings;
@@ -198,12 +206,15 @@ MlxEthInterface::DrainTx()
             const uint32_t flags = ivars->checksum ? packets[i]->getTxCsumFlags() : 0;
             const uint32_t checksums = flags & kTransportChecksums ? MlxEthRings::kChecksumTransport :
                                        flags & kIOUserNetworkPacketTxCsumIPHdr ? MlxEthRings::kChecksumIp : 0;
-            if (!ivars->loggedTx && flags) {
+            uint16_t mss = 0;
+            IOUserNetworkPacketTSOFlags tsoFlags = 0;
+            if (ivars->tso && (packets[i]->getTSOInfo(&mss, &tsoFlags) != kIOReturnSuccess || !tsoFlags)) mss = 0;
+            if (!ivars->loggedTx && mss) {
                 ivars->loggedTx = true;
-                ETH_LOG("first offloaded send: flags 0x%x length %u", flags, length);
+                ETH_LOG("first large send: flags 0x%x 0x%x mss %u offset %u length %u", flags, tsoFlags, mss, offset, length);
             }
-            const bool sent = address && offset + length <= MlxEthRings::kBufferBytes &&
-                              rings->TxPost((const uint8_t *)(uintptr_t)address + offset, length, checksums);
+            const bool sent = address && offset + length <= ivars->txBufferBytes &&
+                              rings->TxPost((const uint8_t *)(uintptr_t)address + offset, length, checksums, mss);
             if (!sent) rings->counters.tx_dropped++;
             packets[i]->setCompletionStatus(sent ? kIOReturnSuccess : kIOReturnIOError);
         }
@@ -342,6 +353,16 @@ IMPL(MlxEthInterface, GetHardwareAssists)
     *hardwareAssists = ivars->checksum ? kIOUserNetworkHWAssistTxChecksumIPHdr | kIOUserNetworkHWAssistTxChecksumTCP |
                                          kIOUserNetworkHWAssistTxChecksumUDP | kAssistChecksumTcp6 | kAssistChecksumUdp6 |
                                          kIOUserNetworkHWAssistRxChecksum : 0;
+    if (ivars->tso) *hardwareAssists |= kIOUserNetworkHWAssistTSO4 | kIOUserNetworkHWAssistTSO6;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+MlxEthInterface::getTSOOptions(IOUserNetworkTSOOptions *options)
+{
+    if (!ivars->tso) return kIOReturnUnsupported;
+    memset(options, 0, sizeof(*options));
+    options->tso_mtu4 = options->tso_mtu6 = kLargestSend;
     return kIOReturnSuccess;
 }
 

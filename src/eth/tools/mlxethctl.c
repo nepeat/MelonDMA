@@ -51,9 +51,11 @@ static const char *stage_name(uint32_t s)
     return s < sizeof(names) / sizeof(names[0]) ? names[s] : "?";
 }
 
+static uint32_t offloads_off;
+
 static int status_call(io_connect_t c, uint32_t selector, uint64_t generation, const char *what)
 {
-    struct mlxeth_req r = { MLXETH_ABI, 0, generation };
+    struct mlxeth_req r = { MLXETH_ABI, offloads_off, generation };
     struct mlxeth_status st = { 0, 0 };
     size_t n = sizeof(st);
     kern_return_t kr = IOConnectCallStructMethod(c, selector, &r, sizeof(r), &st, &n);
@@ -170,7 +172,9 @@ static int print_net(io_connect_t c, uint64_t generation)
            k->tx_packets, k->tx_bytes, k->tx_errors, k->tx_dropped, k->tx_full);
     printf("  received %llu packets %llu bytes, %llu errors, %llu without a buffer\n",
            k->rx_packets, k->rx_bytes, k->rx_errors, k->rx_no_buffer);
-    printf("  checksums done by the card: %llu sent, %llu received\n", k->tx_checksum, k->rx_checksum);
+    printf("  offloads: checksum %s, TSO %s; checksums done by the card: %llu sent, %llu received; %llu large sends\n",
+           k->offloads & MLXETH_OFFLOAD_CHECKSUM ? "on" : "off", k->offloads & MLXETH_OFFLOAD_TSO ? "on" : "off",
+           k->tx_checksum, k->rx_checksum, k->tx_tso);
     printf("  card counted in  %llu unicast %llu multicast %llu broadcast %llu errors\n",
            k->vport_rx_unicast, k->vport_rx_multicast, k->vport_rx_broadcast, k->vport_rx_errors);
     printf("  card counted out %llu unicast %llu multicast %llu broadcast %llu errors\n",
@@ -186,6 +190,10 @@ int main(int argc, char **argv)
     const char *cmd = argc > 1 ? argv[1] : "probe";
     int want = -1, known = 0;
     if (argc > 3 && !strcmp(argv[2], "-f")) want = atoi(argv[3]);
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--no-checksum")) offloads_off |= MLXETH_OFFLOAD_CHECKSUM;
+        if (!strcmp(argv[i], "--no-tso")) offloads_off |= MLXETH_OFFLOAD_TSO;
+    }
     for (int i = 0; commands[i]; i++) known |= !strcmp(cmd, commands[i]);
     if (!known) {
         fprintf(stderr, "usage: mlxethctl probe|hca|up|caps|rawcaps|down|netup|net|netdown|detach [-f function]\n"
@@ -194,6 +202,7 @@ int main(int argc, char **argv)
                         "  caps        query capabilities (needs up)\n"
                         "  down        TEARDOWN_HCA, pages back, DISABLE_HCA\n"
                         "  netup       up if needed, then queues and a network interface\n"
+                        "              --no-checksum or --no-tso leaves an offload off; no checksum means no TSO\n"
                         "  net         interface name and counters\n"
                         "  netdown     remove the interface and its queues\n"
                         "  detach      stop this driver instance so a new version can load\n");

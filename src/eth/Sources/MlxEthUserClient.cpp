@@ -117,7 +117,7 @@ MlxEthUserClient::ExternalMethod(uint64_t selector, IOUserClientMethodArguments 
         driver->GetCap((const struct mlxeth_cap_req *)req, (struct mlxeth_cap *)out);
         break;
     case kMlxEthNetUp:
-        ((struct mlxeth_status *)out)->status = (uint32_t)driver->NetUp();
+        ((struct mlxeth_status *)out)->status = (uint32_t)driver->NetUp(req->offloads_off);
         break;
     case kMlxEthNetDown:
         ((struct mlxeth_status *)out)->status = (uint32_t)driver->NetDown();
