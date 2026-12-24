@@ -36,6 +36,7 @@ Undo it with `-l NO` between the same two port commands. `p1` is `03:00.1`.
   Run `netdown` and `down` first. Otherwise the driver turns DMA off and
   refuses commands until it is detached.
 - After an update, the old version stays attached until `mlxethctl detach`.
-  With no update pending, a detached function goes to macOS's own
-  AppleEthernetMLX5, which also works with this card.
+  Only detach with an update pending. Otherwise the function is left without a
+  driver, and the next install can hand it to macOS's own AppleEthernetMLX5,
+  which also works with this card.
 - MTU 1500, one queue pair, no checksum offload or TSO.
