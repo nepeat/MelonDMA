@@ -25,10 +25,9 @@ static void print_probe(const struct mlxeth_probe *p)
     printf("function %u  %04x:%04x sub %04x:%04x rev %u  BAR0 %llu MiB\n", p->function,
            p->vendor_id, p->device_id, p->subsystem_vendor_id, p->subsystem_id,
            p->revision_id, p->bar_size >> 20);
-    printf("  pci command       0x%04x at start, 0x%04x now; link x%u gen%u; MSI-X %u vectors, control 0x%04x; read request %u bytes\n",
+    printf("  pci command       0x%04x at start, 0x%04x now; link x%u gen%u; MSI-X %u vectors, control 0x%04x\n",
            p->pci_command_at_start, p->pci_command, (p->link_status >> 4) & 0x3f,
-           p->link_status & 0xf, (p->msix_control & 0x7ff) + 1u, p->msix_control,
-           128u << (p->device_control >> 12 & 7));
+           p->link_status & 0xf, (p->msix_control & 0x7ff) + 1u, p->msix_control);
     printf("  firmware          %u.%u.%04u\n", p->fw_rev & 0xffff, p->fw_rev >> 16, p->cmdif_fw_sub & 0xffff);
     printf("  command interface rev %u, queue log_size %u log_stride %u, address %08x:%08x\n",
            p->cmdif_fw_sub >> 16, (p->cmdq_addr_l_sz >> 4) & 0xf, p->cmdq_addr_l_sz & 0xf,
@@ -194,7 +193,6 @@ int main(int argc, char **argv)
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--no-checksum")) offloads_off |= MLXETH_OFFLOAD_CHECKSUM;
         if (!strcmp(argv[i], "--no-tso")) offloads_off |= MLXETH_OFFLOAD_TSO;
-        if (!strcmp(argv[i], "--no-large-reads")) offloads_off |= MLXETH_LARGE_READS;
     }
     for (int i = 0; commands[i]; i++) known |= !strcmp(cmd, commands[i]);
     if (!known) {
@@ -205,7 +203,6 @@ int main(int argc, char **argv)
                         "  down        TEARDOWN_HCA, pages back, DISABLE_HCA\n"
                         "  netup       up if needed, then queues and a network interface\n"
                         "              --no-checksum or --no-tso leaves an offload off; no checksum means no TSO\n"
-                        "              --no-large-reads keeps the PCIe read request size macOS chose\n"
                         "  net         interface name and counters\n"
                         "  netdown     remove the interface and its queues\n"
                         "  detach      stop this driver instance so a new version can load\n");

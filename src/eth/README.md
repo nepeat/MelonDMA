@@ -39,4 +39,11 @@ Undo it with `-l NO` between the same two port commands. `p1` is `03:00.1`.
   Only detach with an update pending. Otherwise the function is left without a
   driver, and the next install can hand it to macOS's own AppleEthernetMLX5,
   which also works with this card.
-- MTU 1500, one queue pair, no checksum offload or TSO.
+- MTU 1500, one queue pair. The card computes and verifies checksums, and cuts
+  large TCP sends into frames (TSO). To compare without them:
+  `netup --no-tso` or `netup --no-checksum`, which also turns TSO off.
+- TSO saves CPU time rather than raising the speed of one stream: a single
+  receiver on the card's Arm cores tops out near 5 Gbit/s. Several streams
+  together reach about 12 Gbit/s to the card and 20 Gbit/s from it over
+  Thunderbolt 3. Both functions share that limit, and raising the PCIe read
+  request size from 512 to 4096 bytes does not move it.

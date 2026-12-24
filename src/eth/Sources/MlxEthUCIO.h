@@ -24,13 +24,12 @@ enum {
     kMlxEthMethodCount
 };
 
-/* The card fills in and verifies checksums, and cuts large TCP sends into frames.
- * Large reads let it ask for 4096 bytes of host memory at a time. */
-enum { MLXETH_OFFLOAD_CHECKSUM = 1, MLXETH_OFFLOAD_TSO = 2, MLXETH_LARGE_READS = 4 };
+/* The card fills in and verifies checksums, and cuts large TCP sends into frames. */
+enum { MLXETH_OFFLOAD_CHECKSUM = 1, MLXETH_OFFLOAD_TSO = 2 };
 
 struct mlxeth_req {
     uint32_t abi;
-    uint32_t offloads_off;      /* kMlxEthNetUp: features to leave off, for comparison */
+    uint32_t offloads_off;      /* kMlxEthNetUp: offloads to leave off, for comparison */
     uint64_t generation;
 };
 
