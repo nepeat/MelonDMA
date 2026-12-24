@@ -1,0 +1,41 @@
+# MlxEth.dext
+
+Ethernet over the ConnectX-6 Dx host functions of a BlueField-2 (15b3:a2d6),
+as a DriverKit extension separate from MlxRDMA.dext. It shares MelonDMA's
+command queue and firmware page code.
+
+Loading it only reads the card. Everything else is an explicit command:
+
+    build/mlxethctl probe      firmware version, health, PCIe link
+    build/mlxethctl netup      bring the function up and add a network interface
+    build/mlxethctl net        interface name and counters
+    build/mlxethctl netdown    remove the interface
+    build/mlxethctl down       tear the function down and take its memory back
+
+Add `-f 0` or `-f 1` to act on one function.
+
+## The port needs a link
+
+In DPU mode the card's switch passes nothing between the host and
+`pf0hpf`/`pf1hpf` while the matching port, `p0` or `p1`, has no carrier. The
+interface still comes up and counts sent packets, with no errors on either
+side. Fit a module with a link, or for a test without one, put the port in
+internal loopback on the card:
+
+    mlxlink -d 03:00.0 --port_state DN
+    mlxlink -d 03:00.0 -l PH
+    mlxlink -d 03:00.0 --port_state UP
+
+Undo it with `-l NO` between the same two port commands. `p1` is `03:00.1`.
+
+## Notes
+
+- The representors start with a 256-entry receive ring, which drops packets
+  at a few Gbit/s: `ethtool -G pf0hpf rx 8192`.
+- Changing the card's eswitch mode disables the function under the driver.
+  Run `netdown` and `down` first. Otherwise the driver turns DMA off and
+  refuses commands until it is detached.
+- After an update, the old version stays attached until `mlxethctl detach`.
+  With no update pending, a detached function goes to macOS's own
+  AppleEthernetMLX5, which also works with this card.
+- MTU 1500, one queue pair, no checksum offload or TSO.

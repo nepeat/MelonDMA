@@ -22,6 +22,10 @@
     X(INIT_HCA_SW_OWNER_ID, init_hca_in, sw_owner_id, 0x80, 128) \
     X(VPORT_MIN_INLINE, nic_vport_context, min_wqe_inline_mode, 0x5, 3) \
     X(VPORT_MTU, nic_vport_context, mtu, 0x130, 16) \
+    X(VPORT_DISABLE_MC_LOOPBACK, nic_vport_context, disable_mc_local_lb, 0x1d, 1) \
+    X(VPORT_DISABLE_UC_LOOPBACK, nic_vport_context, disable_uc_local_lb, 0x1e, 1) \
+    X(MODIFY_VPORT_SELECT_UC_LOOPBACK, modify_nic_vport_context_in, field_select.disable_uc_local_lb, 0x74, 1) \
+    X(MODIFY_VPORT_SELECT_MC_LOOPBACK, modify_nic_vport_context_in, field_select.disable_mc_local_lb, 0x75, 1) \
     X(VPORT_PROMISC_UC, nic_vport_context, promisc_uc, 0x780, 1) \
     X(VPORT_PROMISC_MC, nic_vport_context, promisc_mc, 0x781, 1) \
     X(VPORT_PROMISC_ALL, nic_vport_context, promisc_all, 0x782, 1) \

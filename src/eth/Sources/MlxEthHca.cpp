@@ -198,6 +198,21 @@ MlxEthHca::InitHca()
     return Exec(MLX_CMD_OP_INIT_HCA, in, sizeof(in), out, sizeof(out));
 }
 
+/* By default the card hands a function its own multicast back. macOS expects
+ * never to see its own frames; Linux turns this off too. */
+kern_return_t
+MlxEthHca::DisableLocalLoopback()
+{
+    uint8_t in[S_modify_nic_vport_context_in] = {}, out[16] = {};
+    uint8_t *context = in + L_MODIFY_VPORT_CONTEXT / 8;
+    mlxSetBits(in, 0x00, 16, MLX_CMD_OP_MODIFY_NIC_VPORT_CONTEXT);
+    ETH_SET(in, MODIFY_VPORT_SELECT_UC_LOOPBACK, 1);
+    ETH_SET(in, MODIFY_VPORT_SELECT_MC_LOOPBACK, 1);
+    ETH_SET(context, VPORT_DISABLE_UC_LOOPBACK, 1);
+    ETH_SET(context, VPORT_DISABLE_MC_LOOPBACK, 1);
+    return Exec(MLX_CMD_OP_MODIFY_NIC_VPORT_CONTEXT, in, sizeof(in), out, sizeof(out));
+}
+
 kern_return_t
 MlxEthHca::QueryIdentity()
 {
@@ -259,6 +274,7 @@ MlxEthHca::Up()
         kr = Stage(MLXETH_STAGE_INIT, InitHca());
         fInitialized = kr == kIOReturnSuccess;
     }
+    if (kr == kIOReturnSuccess) kr = Stage(MLXETH_STAGE_VPORT, DisableLocalLoopback());
     if (kr == kIOReturnSuccess) kr = Stage(MLXETH_STAGE_IDENTITY, QueryIdentity());
     if (kr != kIOReturnSuccess) {
         (void)Down();

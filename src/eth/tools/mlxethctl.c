@@ -47,7 +47,7 @@ static void print_probe(const struct mlxeth_probe *p)
 static const char *stage_name(uint32_t s)
 {
     static const char *names[] = { "none", "device check", "command queue", "ENABLE_HCA", "ISSI",
-        "boot pages", "SET_HCA_CAP", "init pages", "INIT_HCA", "identity queries", "done" };
+        "boot pages", "SET_HCA_CAP", "init pages", "INIT_HCA", "loopback off", "identity queries", "done" };
     return s < sizeof(names) / sizeof(names[0]) ? names[s] : "?";
 }
 

@@ -44,6 +44,7 @@ private:
     kern_return_t GivePages(uint16_t mode, uint32_t *count);
     kern_return_t SetCaps();
     kern_return_t InitHca();
+    kern_return_t DisableLocalLoopback();
     kern_return_t QueryIdentity();
     kern_return_t Stage(uint32_t stage, kern_return_t kr);
     bool          DevicePresent();
